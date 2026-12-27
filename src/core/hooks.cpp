@@ -3,7 +3,9 @@
 #include "core/offset_scanner.hpp"
 #include "core/roblox.hpp"
 #include "gui/gui.hpp"
+#include "ipc/client.hpp"
 #include "unc/environment.hpp"
+#include "utils/config.hpp"
 
 #include <MinHook.h>
 
@@ -38,6 +40,9 @@ HWND g_window = nullptr;
 bool g_imgui_ready = false;
 bool g_wndproc_hooked = false;
 std::atomic<bool> g_overlay_visible{true};
+
+// Toggle hotkey, loaded from config at install time (default VK_INSERT).
+int g_overlay_hotkey = VK_INSERT;
 
 using LuauLoadFn = int(__fastcall*)(void*, const char*, const char*, size_t, void*);
 LuauLoadFn g_orig_luau_load = nullptr;
@@ -75,7 +80,7 @@ bool InitImGui(IDXGISwapChain* swapchain) {
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_KEYDOWN && wParam == VK_INSERT) {
+    if (msg == WM_KEYDOWN && wParam == g_overlay_hotkey) {
         Hooks::ToggleOverlay();
     }
     if (g_imgui_ready && g_overlay_visible.load()) {
@@ -130,12 +135,13 @@ int __fastcall LuauLoadHook(void* lua_state, const char* chunkname,
             g_env_initialized = true;
             Console::Info("Lua state captured via luau_load");
             Environment::Initialize(L);
+            IPC::OnLuaStateCaptured();
         }
     }
     return result;
 }
 
-void InstallPresentHook() {
+bool InstallPresentHook() {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = DefWindowProcW;
@@ -165,7 +171,9 @@ void InstallPresentHook() {
         D3D11_SDK_VERSION, &desc, &sc, &dev, nullptr, &ctx);
     if (FAILED(hr)) {
         Console::Error("D3D11 dummy init failed");
-        return;
+        DestroyWindow(dummy);
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        return false;
     }
 
     auto* vtable = *reinterpret_cast<void***>(sc);
@@ -187,17 +195,18 @@ void InstallPresentHook() {
     MH_STATUS en2 = MH_EnableHook(resize_addr);
     Console::Info("  MH_EnableHook(ResizeBuffers) = " + std::to_string(static_cast<int>(en2)));
 
-    if (st1 != MH_OK || en1 != MH_OK) {
-        Console::Error("Present hook FAILED — overlay will not show");
-    } else {
-        Console::Info("Present hook installed OK");
-    }
-
     dev->Release();
     ctx->Release();
     sc->Release();
     DestroyWindow(dummy);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
+
+    if (st1 != MH_OK || en1 != MH_OK) {
+        Console::Error("Present hook FAILED — overlay will not show");
+        return false;
+    }
+    Console::Info("Present hook installed OK");
+    return true;
 }
 
 void InstallLuauHook() {
@@ -223,7 +232,14 @@ bool InstallAll() {
         Console::Error("MinHook initialize failed");
         return false;
     }
-    InstallPresentHook();
+
+    g_overlay_hotkey = Config::Get().overlay_hotkey ? Config::Get().overlay_hotkey : VK_INSERT;
+
+    if (!InstallPresentHook()) {
+        Console::Error("Present hook failed; overlay will not appear");
+        MH_Uninitialize();
+        return false;
+    }
     InstallLuauHook();
     Console::Info("All hooks installed");
     return true;

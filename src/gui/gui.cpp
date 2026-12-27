@@ -1,7 +1,8 @@
 #include "gui/gui.hpp"
 #include "core/console.hpp"
 #include "core/hooks.hpp"
-#include "core/offset_scanner.hpp"
+#include "core/offsets.hpp"
+#include "ipc/client.hpp"
 #include "unc/environment.hpp"
 #include "unc/fs.hpp"
 #include "unc/lua.hpp"
@@ -200,15 +201,17 @@ static void RenderSettingsTab() {
     }
     ImGui::SameLine();
     if (ImGui::Button("Rescan offsets")) {
-        OffsetScanner::Invalidate();
-        Console::Info("Offset cache invalidated");
+        Offsets::Invalidate();
+        Offsets::Scan();
+        IPC::SendOffsetsReport();
+        Console::Info("Offset cache invalidated and re-scanned");
     }
 
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 1.0f),
         "Workspace: %s", FS::Workspace().string().c_str());
     ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 1.0f),
-        "Config: %%APPDATA%%\\RobRush\\config.ini");
+        "Config: %APPDATA%\\RobRush\\config.ini");
 }
 
 static void RenderAboutTab() {

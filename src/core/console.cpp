@@ -8,6 +8,7 @@ namespace Console {
 namespace {
 std::mutex g_log_mu;
 std::string g_log;
+Sink g_sink = nullptr;
 }
 
 void Allocate() {
@@ -42,6 +43,13 @@ static void AppendLine(const std::string& tag, const std::string& line) {
     }
     printf("%s\n", formatted.c_str());
     fflush(stdout);
+
+    Sink sink = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_log_mu);
+        sink = g_sink;
+    }
+    if (sink) sink(tag, line);  // sink must not call back into Console
 }
 
 void Log(const std::string& line)   { AppendLine("",   line); }
@@ -52,6 +60,16 @@ void Error(const std::string& line) { AppendLine("[-]", line); }
 std::string Snapshot() {
     std::lock_guard<std::mutex> lock(g_log_mu);
     return g_log;
+}
+
+void Clear() {
+    std::lock_guard<std::mutex> lock(g_log_mu);
+    g_log.clear();
+}
+
+void SetSink(Sink sink) {
+    std::lock_guard<std::mutex> lock(g_log_mu);
+    g_sink = sink;
 }
 
 }  // namespace Console

@@ -18,8 +18,8 @@ int PushGlobalEnv(lua_State* L) {
 }
 
 int PushRegistry(lua_State* L) {
-    if (Luau::Get().createtable) Luau::Get().createtable(L, 0, 0);
-    else Luau::PushNil(L);
+    Console::Warn("getreg: registry access not calibrated for this build");
+    Luau::PushNil(L);
     return 1;
 }
 

@@ -77,7 +77,10 @@ bool ParseBool(const std::string& s, bool def) {
 
 }  // namespace
 
-Settings& Get() { return g_settings; }
+Settings& Get() {
+    if (!g_loaded) Load();  // lazy: callers may read settings before Init()
+    return g_settings;
+}
 
 Settings& Load() {
     std::lock_guard<std::mutex> lock(g_mu);

@@ -46,6 +46,12 @@ std::optional<std::filesystem::path> Resolve(const std::string& user_path) {
     auto cand_str = canonical.string();
     if (cand_str.size() < root_str.size()) return std::nullopt;
     if (cand_str.compare(0, root_str.size(), root_str) != 0) return std::nullopt;
+    // Reject siblings of the workspace root (e.g. "/RobRushX" must not match
+    // "/RobRush"). The char right after the matched prefix must be a separator
+    // or the end of the string.
+    if (cand_str.size() > root_str.size() && cand_str[root_str.size()] != '/') {
+        return std::nullopt;
+    }
 
     return canonical;
 }

@@ -57,6 +57,8 @@ set(ROBRUSH_CORE_SOURCES
     src/core/roblox.cpp
     src/core/console.cpp
     src/core/offset_scanner.cpp
+    src/core/offsets.cpp
+    src/ipc/client.cpp
     src/unc/environment.cpp
     src/unc/lua_api.cpp
     src/unc/unc_functions.cpp
@@ -99,19 +101,25 @@ target_link_libraries(RobRushCore PRIVATE
 )
 
 # ---------------------------------------------------------------------------
-# RobRush.exe — the manual-map injector / launcher
+# RobRush.exe — the desktop GUI host (injector + script editor + IPC server)
 # ---------------------------------------------------------------------------
 set(ROBRUSH_EXE_SOURCES
-    src/injector/main.cpp
+    src/app/main.cpp
     src/injector/injector.cpp
     src/injector/process.cpp
     src/injector/syscall.cpp
     src/injector/syscall.asm
+    src/ipc/server.cpp
+    src/core/console.cpp
+    src/utils/config.cpp
 )
 
 add_executable(RobRush ${ROBRUSH_EXE_SOURCES})
 
-set_target_properties(RobRush PROPERTIES OUTPUT_NAME "RobRush")
+set_target_properties(RobRush PROPERTIES
+    OUTPUT_NAME "RobRush"
+    WIN32_EXECUTABLE TRUE
+)
 target_include_directories(RobRush PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_compile_definitions(RobRush PRIVATE
@@ -119,12 +127,17 @@ target_compile_definitions(RobRush PRIVATE
     NOMINMAX
     UNICODE
     _UNICODE
+    ROBRUSH_VERSION="${PROJECT_VERSION}"
 )
 
 target_link_libraries(RobRush PRIVATE
+    imgui::imgui
     spdlog::spdlog
+    d3d11.lib
+    dxgi.lib
     user32.lib
     psapi.lib
+    shell32.lib
 )
 
 # Require admin.
