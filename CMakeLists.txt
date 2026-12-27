@@ -98,6 +98,7 @@ target_link_libraries(RobRushCore PRIVATE
     winhttp.lib
     user32.lib
     psapi.lib
+    version.lib
 )
 
 # ---------------------------------------------------------------------------
