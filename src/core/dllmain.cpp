@@ -4,8 +4,14 @@
 // sequence. In debug builds a MessageBox confirms that DllMain actually ran;
 // in release it is suppressed to avoid an extra window.
 
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
+
 #include <Windows.h>
 
 #include <thread>
