@@ -58,7 +58,11 @@ bool ParseUrl(const std::string& url, ParsedUrl& out) {
         out.host = host_port;
     } else {
         out.host = host_port.substr(0, colon);
-        out.port = std::stoi(host_port.substr(colon + 1));
+        try {
+            out.port = std::stoi(host_port.substr(colon + 1));
+        } catch (...) {
+            out.port = 0;
+        }
     }
     return true;
 }

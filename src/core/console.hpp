@@ -13,4 +13,10 @@ void Info(const std::string& line);
 void Warn(const std::string& line);
 void Error(const std::string& line);
 std::string Snapshot();
+void Clear();
+
+// Optional mirror for every log line (tag is "[+]", "[!]", "[-]" or "").
+// The sink must never log or block — it runs inline on the calling thread.
+using Sink = void (*)(const std::string& tag, const std::string& line);
+void SetSink(Sink sink);
 }

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 // Minimal lua_State forward decl — we never link Luau directly. Every function
 // call goes through resolved function pointers from Roblox's own Luau runtime.
@@ -90,5 +91,18 @@ void PushCClosure(lua_State* L, int (*fn)(lua_State*), int nup = 0);
 
 // --- Top-level execution helper ---
 bool Execute(lua_State* L, const std::string& source, const std::string& chunkname);
+
+// One-line status of a resolved API function, for the diagnostics UI.
+struct ApiEntry {
+    std::string name;
+    uintptr_t address = 0;
+    bool found = false;
+};
+
+// Snapshot of every API function and whether it resolved.
+std::vector<ApiEntry> ApiReport();
+
+// Forget resolved pointers so the next Resolve() re-derives them.
+void Invalidate();
 
 }  // namespace Luau

@@ -245,6 +245,12 @@ static const FuncDef g_functions[] = {
 void RegisterAllFunctions(uintptr_t L) {
     auto* lua = reinterpret_cast<lua_State*>(L);
 
+    if (!Luau::IsResolved()) {
+        Console::Warn("RegisterAllFunctions: Luau API not resolved; "
+                      "registered functions will be inert until a Lua state "
+                      "with a calibrated build is captured");
+    }
+
     for (const auto& f : g_functions) {
         ClosureUtils::RegisterCFunction(lua, f.name, f.fn);
     }

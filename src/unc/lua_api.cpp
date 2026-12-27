@@ -218,4 +218,55 @@ bool Execute(lua_State* L, const std::string& source, const std::string& chunkna
     return true;
 }
 
+std::vector<ApiEntry> ApiReport() {
+    std::vector<ApiEntry> out;
+    auto add = [&](const char* name, void (*fn)()) {
+        ApiEntry e;
+        e.name = name;
+        e.address = reinterpret_cast<uintptr_t>(fn);
+        e.found = (fn != nullptr);
+        out.push_back(e);
+    };
+    const API& a = g_api;
+    add("lua_pushnil",           reinterpret_cast<void(*)()>(a.pushnil));
+    add("lua_pushboolean",       reinterpret_cast<void(*)()>(a.pushboolean));
+    add("lua_pushnumber",        reinterpret_cast<void(*)()>(a.pushnumber));
+    add("lua_pushstring",        reinterpret_cast<void(*)()>(a.pushstring));
+    add("lua_pushcclosure",      reinterpret_cast<void(*)()>(a.pushcclosure));
+    add("lua_pushvalue",         reinterpret_cast<void(*)()>(a.pushvalue));
+    add("lua_pushlightuserdata", reinterpret_cast<void(*)()>(a.pushlightuserdata));
+    add("lua_tolstring",         reinterpret_cast<void(*)()>(a.tolstring));
+    add("lua_type",              reinterpret_cast<void(*)()>(a.type));
+    add("lua_gettop",            reinterpret_cast<void(*)()>(a.gettop));
+    add("lua_settop",            reinterpret_cast<void(*)()>(a.settop));
+    add("lua_isstring",          reinterpret_cast<void(*)()>(a.isstring));
+    add("lua_isnumber",          reinterpret_cast<void(*)()>(a.isnumber));
+    add("lua_tonumber",          reinterpret_cast<void(*)()>(a.tonumber));
+    add("lua_toboolean",         reinterpret_cast<void(*)()>(a.toboolean));
+    add("lua_isclosure",         reinterpret_cast<void(*)()>(a.isclosure));
+    add("lua_iscfunction",       reinterpret_cast<void(*)()>(a.iscfunction));
+    add("lua_setfield",          reinterpret_cast<void(*)()>(a.setfield));
+    add("lua_getfield",          reinterpret_cast<void(*)()>(a.getfield));
+    add("lua_setglobal",         reinterpret_cast<void(*)()>(a.setglobal));
+    add("lua_getglobal",         reinterpret_cast<void(*)()>(a.getglobal));
+    add("lua_createtable",       reinterpret_cast<void(*)()>(a.createtable));
+    add("lua_setmetatable",      reinterpret_cast<void(*)()>(a.setmetatable));
+    add("lua_rawset",            reinterpret_cast<void(*)()>(a.rawset));
+    add("lua_rawget",            reinterpret_cast<void(*)()>(a.rawget));
+    add("lua_ref",               reinterpret_cast<void(*)()>(a.ref));
+    add("lua_unref",             reinterpret_cast<void(*)()>(a.unref));
+    add("lua_loadbuffer",        reinterpret_cast<void(*)()>(a.loadbuffer));
+    add("lua_pcall",             reinterpret_cast<void(*)()>(a.pcall));
+    add("lua_newthread",         reinterpret_cast<void(*)()>(a.newthread));
+    add("lua_error",             reinterpret_cast<void(*)()>(a.error));
+    add("lua_gc",                reinterpret_cast<void(*)()>(a.gc));
+    return out;
+}
+
+void Invalidate() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_api = API{};
+    g_api.resolved = false;
+}
+
 }  // namespace Luau
