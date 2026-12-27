@@ -56,7 +56,13 @@ void ReaderThread(HANDLE pipe) {
         if (!ReadFile(pipe, buf, sizeof(buf), &n, nullptr) || n == 0) break;
         dec.Feed(buf, n);
         for (auto& frame : dec.Take()) {
-            if (g_handler) g_handler(frame);
+            if (g_handler) {
+                try {
+                    g_handler(frame);
+                } catch (...) {
+                    // a bad message must never take the GUI process down
+                }
+            }
         }
     }
 }

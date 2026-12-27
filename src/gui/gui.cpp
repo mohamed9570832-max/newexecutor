@@ -42,40 +42,86 @@ void RefreshScriptList() {
 
 void ApplyTheme() {
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 6.0f;
-    style.FrameRounding = 4.0f;
-    style.GrabRounding = 3.0f;
-    style.ScrollbarRounding = 4.0f;
-    style.WindowBorderSize = 1.0f;
-    style.TabRounding = 4.0f;
+    // Compact glass: translucent frames, tight spacing, rounded everything.
+    style.WindowRounding = 10.0f;
+    style.ChildRounding = 10.0f;
+    style.PopupRounding = 10.0f;
+    style.FrameRounding = 8.0f;
+    style.GrabRounding = 8.0f;
+    style.ScrollbarRounding = 8.0f;
+    style.TabRounding = 8.0f;
+    style.WindowBorderSize = 0.0f;
+    style.FrameBorderSize = 0.0f;
+    style.FramePadding = ImVec2(8, 4);
+    style.ItemSpacing = ImVec2(7, 5);
+    style.ItemInnerSpacing = ImVec2(5, 3);
+    style.WindowPadding = ImVec2(10, 10);
+    style.ScrollbarSize = 11.0f;
+    style.GrabMinSize = 8.0f;
+
+    const ImVec4 text(0.90f, 0.91f, 0.94f, 1.0f);
+    const ImVec4 dim(0.52f, 0.55f, 0.62f, 1.0f);
+    const ImVec4 accent(0.545f, 0.486f, 1.0f, 1.0f);        // #8B7CFF
+    const ImVec4 accentHi(0.62f, 0.56f, 1.0f, 1.0f);
+    const ImVec4 accentLo(0.44f, 0.38f, 0.92f, 1.0f);
+    const ImVec4 glass(1.0f, 1.0f, 1.0f, 0.05f);
+    const ImVec4 glassHi(1.0f, 1.0f, 1.0f, 0.09f);
+    const ImVec4 glassHi2(1.0f, 1.0f, 1.0f, 0.13f);
+    const ImVec4 line(1.0f, 1.0f, 1.0f, 0.10f);
 
     ImVec4* c = style.Colors;
-    c[ImGuiCol_WindowBg]          = ImVec4(0.09f, 0.09f, 0.11f, 0.96f);
-    c[ImGuiCol_ChildBg]           = ImVec4(0.11f, 0.11f, 0.13f, 0.96f);
-    c[ImGuiCol_PopupBg]           = ImVec4(0.11f, 0.11f, 0.13f, 0.98f);
-    c[ImGuiCol_Border]            = ImVec4(0.22f, 0.22f, 0.26f, 1.00f);
-    c[ImGuiCol_FrameBg]           = ImVec4(0.14f, 0.14f, 0.17f, 1.00f);
-    c[ImGuiCol_FrameBgHovered]    = ImVec4(0.20f, 0.20f, 0.25f, 1.00f);
-    c[ImGuiCol_FrameBgActive]     = ImVec4(0.26f, 0.26f, 0.33f, 1.00f);
-    c[ImGuiCol_TitleBg]           = ImVec4(0.08f, 0.08f, 0.10f, 1.00f);
-    c[ImGuiCol_TitleBgActive]     = ImVec4(0.12f, 0.12f, 0.15f, 1.00f);
-    c[ImGuiCol_Button]            = ImVec4(0.28f, 0.42f, 0.85f, 1.00f);
-    c[ImGuiCol_ButtonHovered]     = ImVec4(0.35f, 0.50f, 0.95f, 1.00f);
-    c[ImGuiCol_ButtonActive]      = ImVec4(0.24f, 0.36f, 0.75f, 1.00f);
-    c[ImGuiCol_Header]            = ImVec4(0.24f, 0.24f, 0.30f, 1.00f);
-    c[ImGuiCol_HeaderHovered]     = ImVec4(0.32f, 0.32f, 0.40f, 1.00f);
-    c[ImGuiCol_HeaderActive]      = ImVec4(0.40f, 0.40f, 0.50f, 1.00f);
-    c[ImGuiCol_Text]              = ImVec4(0.92f, 0.92f, 0.95f, 1.00f);
-    c[ImGuiCol_TextDisabled]      = ImVec4(0.55f, 0.55f, 0.60f, 1.00f);
-    c[ImGuiCol_Separator]         = ImVec4(0.22f, 0.22f, 0.26f, 1.00f);
-    c[ImGuiCol_Tab]               = ImVec4(0.14f, 0.14f, 0.17f, 1.00f);
-    c[ImGuiCol_TabHovered]        = ImVec4(0.26f, 0.40f, 0.80f, 1.00f);
+    c[ImGuiCol_WindowBg]          = ImVec4(0.047f, 0.053f, 0.070f, 0.97f);
+    c[ImGuiCol_ChildBg]           = glass;
+    c[ImGuiCol_PopupBg]           = ImVec4(0.07f, 0.08f, 0.10f, 0.98f);
+    c[ImGuiCol_Border]            = line;
+    c[ImGuiCol_BorderShadow]      = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_FrameBg]           = glass;
+    c[ImGuiCol_FrameBgHovered]    = glassHi;
+    c[ImGuiCol_FrameBgActive]     = glassHi2;
+    c[ImGuiCol_TitleBg]           = ImVec4(0.047f, 0.053f, 0.070f, 1.0f);
+    c[ImGuiCol_TitleBgActive]     = ImVec4(0.047f, 0.053f, 0.070f, 1.0f);
+    c[ImGuiCol_ScrollbarBg]       = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab]     = ImVec4(1, 1, 1, 0.14f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1, 1, 1, 0.25f);
+    c[ImGuiCol_ScrollbarGrabActive]  = accent;
+    c[ImGuiCol_CheckMark]         = accent;
+    c[ImGuiCol_SliderGrab]        = accent;
+    c[ImGuiCol_SliderGrabActive]  = accentHi;
+    c[ImGuiCol_Button]            = glass;
+    c[ImGuiCol_ButtonHovered]     = glassHi;
+    c[ImGuiCol_ButtonActive]      = glassHi2;
+    c[ImGuiCol_Header]            = glass;
+    c[ImGuiCol_HeaderHovered]     = ImVec4(accent.x, accent.y, accent.z, 0.40f);
+    c[ImGuiCol_HeaderActive]      = ImVec4(accent.x, accent.y, accent.z, 0.55f);
+    c[ImGuiCol_Separator]         = line;
+    c[ImGuiCol_SeparatorHovered]  = accent;
+    c[ImGuiCol_SeparatorActive]   = accent;
+    c[ImGuiCol_ResizeGrip]        = line;
+    c[ImGuiCol_ResizeGripHovered] = accent;
+    c[ImGuiCol_ResizeGripActive]  = accent;
+    c[ImGuiCol_Tab]               = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TabHovered]        = glassHi;
+    c[ImGuiCol_Text]              = text;
+    c[ImGuiCol_TextDisabled]      = dim;
+    c[ImGuiCol_TextSelectedBg]    = ImVec4(accent.x, accent.y, accent.z, 0.30f);
+    c[ImGuiCol_PlotLines]         = accent;
+    c[ImGuiCol_PlotHistogram]     = accent;
+    c[ImGuiCol_TableHeaderBg]     = glassHi;
+    c[ImGuiCol_TableRowBg]        = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TableRowBgAlt]     = glass;
+    c[ImGuiCol_DragDropTarget]    = accent;
+
+    // Primary action colors — the editor Execute/Save buttons use Button
+    // colors; make them accent instead of plain glass.
+    c[ImGuiCol_Button]            = ImVec4(accent.x, accent.y, accent.z, 0.90f);
+    c[ImGuiCol_ButtonHovered]     = accentHi;
+    c[ImGuiCol_ButtonActive]      = accentLo;
 
     // Tab active color — name changed across imgui versions.
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19000
-    c[ImGuiCol_TabSelected]       = ImVec4(0.24f, 0.36f, 0.72f, 1.00f);
+    c[ImGuiCol_TabSelected]       = accentLo;
 #else
-    c[ImGuiCol_TabActive]         = ImVec4(0.24f, 0.36f, 0.72f, 1.00f);
+    c[ImGuiCol_TabActive]         = accentLo;
 #endif
 }
 

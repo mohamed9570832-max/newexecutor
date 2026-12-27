@@ -49,7 +49,13 @@ static void AppendLine(const std::string& tag, const std::string& line) {
         std::lock_guard<std::mutex> lock(g_log_mu);
         sink = g_sink;
     }
-    if (sink) sink(tag, line);  // sink must not call back into Console
+    if (sink) {
+        try {
+            sink(tag, line);  // sink must not call back into Console
+        } catch (...) {
+            // a logging sink must never take the host process down
+        }
+    }
 }
 
 void Log(const std::string& line)   { AppendLine("",   line); }
