@@ -26,7 +26,7 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>  // DXGI_MATRIX_3X2_F (IDXGISwapChain2::SetMatrixTransform)
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
