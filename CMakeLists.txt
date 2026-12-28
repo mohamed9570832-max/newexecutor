@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(RobRush VERSION 1.0.0 LANGUAGES CXX)
+project(RobRush VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,17 @@ find_package(minhook CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 
 # ---------------------------------------------------------------------------
+# Version resources (icon + ProductVersion metadata) — signed-style identity
+# for the executables. Generated from .rc.in templates so the version string
+# stays in ONE place (project VERSION).
+# ---------------------------------------------------------------------------
+set(ROBRUSH_VERSION_RC
+    "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+set(ROBRUSH_ICON_ABS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico")
+configure_file(src/app/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
+configure_file(src/core/core.rc.in "${CMAKE_CURRENT_BINARY_DIR}/core.rc" @ONLY)
+
+# ---------------------------------------------------------------------------
 # RobRush.dll — the injected core
 # ---------------------------------------------------------------------------
 set(ROBRUSH_CORE_SOURCES
@@ -70,6 +81,7 @@ set(ROBRUSH_CORE_SOURCES
     src/gui/theme.cpp
     src/utils/memory.cpp
     src/utils/config.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/core.rc"
 )
 
 add_library(RobRushCore SHARED ${ROBRUSH_CORE_SOURCES})
@@ -114,6 +126,7 @@ set(ROBRUSH_EXE_SOURCES
     src/ipc/server.cpp
     src/core/console.cpp
     src/utils/config.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
 )
 
 add_executable(RobRush ${ROBRUSH_EXE_SOURCES})
