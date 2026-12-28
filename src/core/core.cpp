@@ -28,12 +28,10 @@ void Init() {
 
     Console::Info("Locating ScriptContext...");
     auto sc = Roblox::FindScriptContext();
-    if (sc) {
-        Console::Info("ScriptContext resolved");
-        Roblox::DeriveState(sc);
-    } else {
-        Console::Warn("ScriptContext not found (unsupported build?)");
+    if (!sc) {
+        Console::Warn("ScriptContext not found — trying dump profile fallback");
     }
+    Roblox::DeriveState(sc);  // handles sc==0 via the dump-profile path
 
     Console::Info("Calibrating offsets for the running build...");
     if (Offsets::Scan()) {

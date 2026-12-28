@@ -58,6 +58,7 @@ set(ROBRUSH_CORE_SOURCES
     src/core/console.cpp
     src/core/offset_scanner.cpp
     src/core/offsets.cpp
+    src/core/offset_profiles.cpp
     src/ipc/client.cpp
     src/unc/environment.cpp
     src/unc/lua_api.cpp
@@ -136,6 +137,7 @@ target_link_libraries(RobRush PRIVATE
     spdlog::spdlog
     d3d11.lib
     dxgi.lib
+    dwmapi.lib
     user32.lib
     psapi.lib
     shell32.lib

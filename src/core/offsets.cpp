@@ -18,6 +18,7 @@
 #include "core/offsets.hpp"
 
 #include "core/console.hpp"
+#include "core/offset_profiles.hpp"
 #include "core/offset_scanner.hpp"
 #include "unc/lua.hpp"
 #include "utils/memory.hpp"
@@ -236,6 +237,26 @@ bool Scan() {
         AddEntry(g_entries, "Luau", a.name, a.address, true);
     }
 
+    // --- Version-matched dump profiles (rbxoffsets) ---
+    // The bundled asset + any dump dropped into %APPDATA%\RobRush\offsets_profiles
+    // are matched against the running client's install folder (version-<hash>).
+    OffsetProfiles::LoadProfiles();
+    if (OffsetProfiles::HasActiveProfile()) {
+        Entry p;
+        p.name = "Profile";
+        p.category = "dump";
+        p.value = OffsetProfiles::ActiveCount();
+        p.is_rva = false;
+        p.found = true;
+        g_entries.push_back(p);
+
+        uintptr_t fake_ptr = OffsetProfiles::Get("FakeDataModel", "Pointer");
+        AddEntry(g_entries, "dump", "FakeDataModel::Pointer", fake_ptr, true);
+        Console::Info("Offsets: using dump profile " + OffsetProfiles::ActiveVersion());
+    } else {
+        Console::Warn("Offsets: no dump profile matches this build (patterns only)");
+    }
+
     FillFromCache();
 
     size_t found = 0;
@@ -253,6 +274,7 @@ void Invalidate() {
     g_entries.clear();
     g_scanned = false;
     OffsetScanner::Invalidate();
+    OffsetProfiles::Invalidate();
     Luau::Invalidate();
     Console::Info("Offsets: cache invalidated; next scan re-derives everything");
 }

@@ -160,11 +160,26 @@ bool InstallPresentHook() {
     IDXGISwapChain* sc = nullptr;
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
 
+    // Prefer the hardware adapter; fall back to WARP so the overlay still
+    // works on machines where the default-adapter dummy creation fails.
     HRESULT hr = D3D11CreateDeviceAndSwapChain(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1,
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1,
         D3D11_SDK_VERSION, &desc, &sc, &dev, nullptr, &ctx);
     if (FAILED(hr)) {
-        Console::Error("D3D11 dummy init failed");
+        char hrbuf[16];
+        snprintf(hrbuf, sizeof(hrbuf), "0x%08X", static_cast<unsigned>(hr));
+        Console::Warn(std::string("D3D11 hardware dummy failed (hr=") + hrbuf +
+                      ") — retrying with WARP");
+        hr = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1,
+            D3D11_SDK_VERSION, &desc, &sc, &dev, nullptr, &ctx);
+    }
+    if (FAILED(hr)) {
+        char hrbuf[16];
+        snprintf(hrbuf, sizeof(hrbuf), "0x%08X", static_cast<unsigned>(hr));
+        Console::Error(std::string("D3D11 dummy init failed (hr=") + hrbuf + ")");
         DestroyWindow(dummy);
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         return false;

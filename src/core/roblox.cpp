@@ -1,5 +1,6 @@
 #include "core/roblox.hpp"
 #include "core/console.hpp"
+#include "core/offset_profiles.hpp"
 #include "core/offset_scanner.hpp"
 #include "utils/memory.hpp"
 
@@ -41,20 +42,60 @@ uintptr_t GetDataModel(uintptr_t script_context) {
     return dm;
 }
 
-bool DeriveState(uintptr_t script_context) {
-    if (!script_context) return false;
-    g_task_scheduler = OffsetScanner::ScanForTaskScheduler();
+// Profile path: when the pattern for ScriptContext->DataModel breaks on a new
+// build, a matching dump profile provides FakeDataModel::Pointer (an RVA into
+// the module holding the global fake-DataModel pointer) and the RealDataModel
+// field offset — reaching the live DataModel without any pattern.
+uintptr_t GetDataModelFromProfile() {
+    OffsetProfiles::LoadProfiles();
+    if (!OffsetProfiles::HasActiveProfile() || !g_base) return 0;
 
-    g_datamodel = GetDataModel(script_context);
-    if (!g_datamodel) {
-        Console::Warn("DataModel derivation failed (offset may be stale)");
+    uintptr_t rva = OffsetProfiles::Get("FakeDataModel", "Pointer");
+    uintptr_t real_off = OffsetProfiles::Get("FakeDataModel", "RealDataModel");
+    if (!rva || !real_off) return 0;
+
+    uintptr_t fake = 0;
+    if (!Mem::Read(g_base + rva, fake) || !fake) {
+        Console::Warn("Profile: FakeDataModel pointer is null");
+        return 0;
     }
-    return true;
+
+    uintptr_t dm = 0;
+    if (!Mem::Read(fake + real_off, dm) || !dm) {
+        Console::Warn("Profile: RealDataModel pointer is null");
+        return 0;
+    }
+    return dm;
+}
+
+bool DeriveState(uintptr_t script_context) {
+    g_base = Mem::ModuleBase(L"RobloxPlayerBeta.exe");
+
+    if (script_context) {
+        g_script_context = script_context;
+        g_task_scheduler = OffsetScanner::ScanForTaskScheduler();
+        g_datamodel = GetDataModel(script_context);
+        if (g_datamodel) {
+            Console::Info("DataModel: derived from ScriptContext");
+            return true;
+        }
+        Console::Warn("DataModel derivation from ScriptContext failed");
+    }
+
+    // Fall back to the dump profile (works even when ScriptContext itself
+    // could not be pattern-scanned).
+    g_datamodel = GetDataModelFromProfile();
+    if (g_datamodel) {
+        Console::Info("DataModel: resolved via dump profile (FakeDataModel)");
+        return true;
+    }
+    Console::Warn("DataModel: unavailable on this build (reflection limited)");
+    return false;
 }
 
 uintptr_t AcquireLuaState() {
     auto list_off = OffsetScanner::ScriptsRunningListOffset();
-    if (!list_off) return 0;
+    if (!list_off || !g_script_context) return 0;
 
     uintptr_t list = 0;
     Mem::Read(g_script_context + list_off, list);

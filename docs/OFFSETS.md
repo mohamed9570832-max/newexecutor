@@ -51,10 +51,44 @@ Guarantees:
 | `src/core/offset_scanner.cpp` | Pattern vectors for Roblox internals: ScriptContext, TaskScheduler, `luau_load`, `lua_newthread`, DataModel field offset, ScriptsRunning list offset |
 | `src/unc/lua_api.cpp` | One candidate-pattern vector per Luau C API function (`lua_pushstring`, `lua_pcall`, `lua_loadbuffer`, …) |
 | `src/core/offsets.cpp` | Central registry: validation, build-version detection, per-build cache, manual overrides, IPC report |
+| `src/core/offset_profiles.cpp` | **Dump profiles**: parses rbxoffsets-format dumps, matches them to the running build, feeds DataModel via `FakeDataModel::Pointer` |
+| `assets/offsets/version-*.txt` | Bundled profiles (shipped with every release) |
 | `docs/OFFSETS.md` | This document |
 
 Pattern syntax: space-separated hex bytes, `?` = wildcard nibble/byte, e.g.
 `"48 8B 0D ? ? ? ? 48 8B 01"`.
+
+---
+
+## Dump profiles — automatic offsets for a specific build
+
+RobRush also supports **version-matched offset dumps** (rbxoffsets format):
+
+```
+# Roblox Version  : version-52ce6b53b208434f
+Instance::Parent = 0x60
+FakeDataModel::Pointer = 0x940d350
+DataModel::PlaceId = 0x1a8
+... (1831 entries)
+```
+
+How the system uses them **by itself**:
+
+1. Every release bundles known profiles in `assets/offsets/`.
+2. You can drop ANY new rbxoffsets dump into
+   `%APPDATA%\RobRush\offsets_profiles\` — no rebuild, no rename needed.
+3. At injection the core reads the running client's install folder
+   (`...\Roblox\Versions\version-<hash>\RobloxPlayerBeta.exe` — the folder
+   name is the version id) and loads the matching profile.
+4. The profile appears in the Offsets tab (`Profile` + `FakeDataModel::Pointer`
+   entries) and, most importantly, provides a **pattern-free path to the
+   DataModel**: `FakeDataModel::Pointer` (an RVA into the module) → read →
+   `+FakeDataModel::RealDataModel` → the live DataModel. When a Roblox push
+   breaks the ScriptContext/DataModel patterns, this keeps the reflection
+   features working on that exact build.
+
+Priority: pattern-scan results are still preferred; a profile fills the gaps
+for the values the patterns could not find.
 
 ---
 

@@ -22,9 +22,11 @@
 
 #include <Windows.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 
 #include <d3d11.h>
 #include <dxgi.h>
+#include <dxgi1_2.h>
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -72,9 +74,11 @@ namespace {
 ID3D11Device* g_pd3dDevice = nullptr;
 ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
 IDXGISwapChain* g_pSwapChain = nullptr;
+IDXGISwapChain2* g_pSwapChain2 = nullptr;   // composition path only
 ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
 HWND g_hwnd = nullptr;
 bool g_running = true;
+bool g_composition = false;                  // true = transparent glass swapchain
 ImFont* g_font_title = nullptr;
 ImFont* g_font_mono = nullptr;
 
@@ -82,6 +86,26 @@ bool CreateDeviceD3D(HWND hWnd);
 void CleanupDeviceD3D();
 void CreateRenderTarget();
 void CleanupRenderTarget();
+
+// True OS-level glass: dark titlebar + acrylic system backdrop. On Win11
+// 22H2+ this enables DWMWA_SYSTEMBACKDROP_TYPE (acrylic); on Win10 it falls
+// back to DwmEnableBlurBehindWindow.
+void EnableGlassWindow(HWND hwnd) {
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+
+    constexpr DWORD DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    constexpr int DWMSBT_TRANSIENTWINDOW = 3;  // acrylic
+    int backdrop = DWMSBT_TRANSIENTWINDOW;
+    HRESULT hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
+                                       &backdrop, sizeof(backdrop));
+    if (FAILED(hr)) {
+        DWM_BLURBEHIND bb = {};
+        bb.dwFlags = DWM_BB_ENABLE;
+        bb.fEnable = TRUE;
+        DwmEnableBlurBehindWindow(hwnd, &bb);
+    }
+}
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
@@ -91,6 +115,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 CleanupRenderTarget();
                 g_pSwapChain->ResizeBuffers(0, LOWORD(lParam), HIWORD(lParam),
                                             DXGI_FORMAT_UNKNOWN, 0);
+                if (g_pSwapChain2) {
+                    DXGI_MATRIX_3X2_F identity = {1, 0, 0, 1, 0, 0};
+                    g_pSwapChain2->SetMatrixTransform(&identity);
+                }
                 CreateRenderTarget();
             }
             return 0;
@@ -102,36 +130,88 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 bool CreateDeviceD3D(HWND hWnd) {
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    sd.BufferCount = 2;
-    sd.BufferDesc.Width = 0;
-    sd.BufferDesc.Height = 0;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferDesc.RefreshRate.Numerator = 60;
-    sd.BufferDesc.RefreshRate.Denominator = 1;
-    sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.OutputWindow = hWnd;
-    sd.SampleDesc.Count = 1;
-    sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
     D3D_FEATURE_LEVEL feature_level;
-    const D3D_FEATURE_LEVEL levels[1] = {D3D_FEATURE_LEVEL_11_0};
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
-        D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice, &feature_level,
-        &g_pd3dDeviceContext);
-    if (FAILED(hr)) return false;
+
+    // Preferred path: composition swapchain with premultiplied alpha and
+    // WS_EX_NOREDIRECTIONBITMAP. The DWM acrylic backdrop then shows through
+    // the app — real glassmorphism, not a fake gradient.
+    {
+        HRESULT hr = D3D11CreateDevice(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+            &g_pd3dDevice, &feature_level, &g_pd3dDeviceContext);
+        if (SUCCEEDED(hr)) {
+            IDXGIDevice* dxgi_dev = nullptr;
+            IDXGIAdapter* adapter = nullptr;
+            IDXGIFactory2* factory = nullptr;
+            if (SUCCEEDED(g_pd3dDevice->QueryInterface(__uuidof(IDXGIDevice),
+                                                       (void**)&dxgi_dev)) &&
+                SUCCEEDED(dxgi_dev->GetAdapter(&adapter)) &&
+                SUCCEEDED(adapter->GetParent(__uuidof(IDXGIFactory2),
+                                             (void**)&factory))) {
+                RECT rc = {};
+                GetClientRect(hWnd, &rc);
+
+                DXGI_SWAP_CHAIN_DESC1 sd = {};
+                sd.Width = static_cast<UINT>(rc.right - rc.left);
+                sd.Height = static_cast<UINT>(rc.bottom - rc.top);
+                sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                sd.SampleDesc.Count = 1;
+                sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+                sd.BufferCount = 2;
+                sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+                sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+
+                IDXGISwapChain1* sc1 = nullptr;
+                if (sd.Width > 0 && sd.Height > 0 &&
+                    SUCCEEDED(factory->CreateSwapChainForComposition(
+                        g_pd3dDevice, &sd, nullptr, &sc1))) {
+                    SetWindowLongPtrW(hWnd, GWL_EXSTYLE,
+                                      GetWindowLongPtrW(hWnd, GWL_EXSTYLE) |
+                                          WS_EX_NOREDIRECTIONBITMAP);
+                    g_pSwapChain = sc1;
+                    sc1->QueryInterface(__uuidof(IDXGISwapChain2),
+                                        (void**)&g_pSwapChain2);
+                    g_composition = true;
+                }
+            }
+            if (dxgi_dev) dxgi_dev->Release();
+            if (adapter) adapter->Release();
+            if (factory) factory->Release();
+        }
+    }
+
+    // Fallback path: classic BLT swapchain (opaque window, same layout).
+    if (!g_composition) {
+        DXGI_SWAP_CHAIN_DESC sd = {};
+        sd.BufferCount = 2;
+        sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.OutputWindow = hWnd;
+        sd.SampleDesc.Count = 1;
+        sd.Windowed = TRUE;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+        const D3D_FEATURE_LEVEL levels[1] = {D3D_FEATURE_LEVEL_11_0};
+        HRESULT hr = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+            D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice,
+            &feature_level, &g_pd3dDeviceContext);
+        if (FAILED(hr)) return false;
+    }
+
     CreateRenderTarget();
     return true;
 }
 
 void CleanupDeviceD3D() {
     CleanupRenderTarget();
+    if (g_pSwapChain2) { g_pSwapChain2->Release(); g_pSwapChain2 = nullptr; }
     if (g_pSwapChain) { g_pSwapChain->Release(); g_pSwapChain = nullptr; }
     if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = nullptr; }
     if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
+    g_composition = false;
 }
 
 void CreateRenderTarget() {
@@ -401,7 +481,11 @@ void ApplyAppTheme() {
     ImVec4* c = s.Colors;
     c[ImGuiCol_Text]                 = text;
     c[ImGuiCol_TextDisabled]         = dim;
-    c[ImGuiCol_WindowBg]             = ImVec4(0.043f, 0.049f, 0.063f, 0.82f);
+    // On the composition (glass) path the backdrop shows through, so the
+    // main window tint stays light; the opaque fallback just clamps it.
+    c[ImGuiCol_WindowBg]             = g_composition
+                                           ? ImVec4(0.043f, 0.049f, 0.063f, 0.55f)
+                                           : ImVec4(0.043f, 0.049f, 0.063f, 0.90f);
     c[ImGuiCol_ChildBg]              = glass;
     c[ImGuiCol_PopupBg]              = ImVec4(0.07f, 0.08f, 0.10f, 0.97f);
     c[ImGuiCol_Border]               = line;
@@ -482,6 +566,70 @@ ImVec4 TagColor(const std::string& line) {
     if (line.rfind("[-]", 0) == 0) return ImVec4(0.87f, 0.32f, 0.28f, 1.0f);
     return ImVec4(0.84f, 0.86f, 0.89f, 1.0f);
 }
+
+// ---------------------------------------------------------------------------
+// SaaS sidebar navigation
+// ---------------------------------------------------------------------------
+
+enum class Page { Injector, Editor, Scripts, Console, Offsets, Settings };
+Page g_page = Page::Injector;
+
+// One pill item in the left rail. Drawn manually for the modern look.
+bool RailItem(const char* label, bool active, float width) {
+    ImVec2 size(width, 36.0f);
+    ImVec2 a = ImGui::GetCursorScreenPos();
+    ImVec2 b(a.x + size.x, a.y + size.y);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::InvisibleButton(label, size);
+
+    bool hovered = ImGui::IsItemHovered();
+    if (active) {
+        dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
+                                     ImVec4(0.545f, 0.486f, 1.0f, 0.30f)), 10.0f);
+        dl->AddRectFilled(ImVec2(a.x, a.y + 4), ImVec2(a.x + 3, b.y - 4),
+                          ImGui::ColorConvertFloat4ToU32(
+                              ImVec4(0.62f, 0.56f, 1.0f, 1.0f)), 2.0f);
+    } else if (hovered) {
+        dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
+                                     ImVec4(1, 1, 1, 0.07f)), 10.0f);
+    }
+
+    // Dot + label, vertically centered
+    ImU32 dot = ImGui::ColorConvertFloat4ToU32(
+        active ? ImVec4(0.62f, 0.56f, 1.0f, 1.0f)
+               : (hovered ? ImVec4(1, 1, 1, 0.9f) : ImVec4(0.50f, 0.53f, 0.60f, 0.8f)));
+    dl->AddCircleFilled(ImVec2(a.x + 20.0f, (a.y + b.y) * 0.5f), 3.5f, dot, 16);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + 34.0f, a.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f));
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          active ? ImVec4(1, 1, 1, 1) : ImVec4(0.72f, 0.75f, 0.80f, 1.0f));
+    ImGui::TextUnformatted(label);
+    ImGui::PopStyleColor();
+    return ImGui::IsItemClicked();
+}
+
+void RenderRail(float width) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 5));
+
+    struct Item { const char* label; Page page; };
+    static const Item items[] = {
+        {"Injector", Page::Injector}, {"Editor", Page::Editor},
+        {"Scripts", Page::Scripts},  {"Console", Page::Console},
+        {"Offsets", Page::Offsets},  {"Settings", Page::Settings},
+    };
+
+    // Section label
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
+    ImGui::TextDisabled("  MAIN");
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+
+    for (const auto& it : items) {
+        if (RailItem(it.label, g_page == it.page, width)) g_page = it.page;
+    }
+
+    ImGui::PopStyleVar();
+}
+
 
 void RenderInjectorTab(float pid_poll_dt) {
     static DWORD cached_pid = 0;
@@ -813,9 +961,18 @@ void RenderSettingsTab() {
 // Entry point
 // ---------------------------------------------------------------------------
 
+// Persistent run log — the post-mortem record when something "just doesn't
+// work" (injection failures, pattern breaks). Written even when the in-app
+// console is closed.
+std::ofstream g_log_file;
+void FileLogSink(const std::string& tag, const std::string& line) {
+    if (!g_log_file.is_open()) return;
+    g_log_file << (tag.empty() ? "[ ] " : tag + " ") << line << '\n';
+    g_log_file.flush();
+}
+
 template <typename Mutex>
-class ConsoleSpdlogSink : public spdlog::sinks::base_sink<Mutex> {
-protected:
+class ConsoleSpdlogSink : public spdlog::sinks::base_sink<Mutex> {protected:
     void sink_it_(const spdlog::details::log_msg& msg) override {
         std::string text(msg.payload.data(), msg.payload.size());
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
@@ -833,6 +990,20 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     Config::Load();
     g_admin = IsAdmin();
     RefreshScripts();
+
+    // Persistent file log (always on — the only record when enable_console=0).
+    {
+        wchar_t* appdata = nullptr;
+        size_t len = 0;
+        _wdupenv_s(&appdata, &len, L"APPDATA");
+        fs::path log_dir = appdata ? fs::path(appdata) / L"RobRush"
+                                   : fs::temp_directory_path() / "RobRush";
+        if (appdata) free(appdata);
+        std::error_code ec;
+        fs::create_directories(log_dir, ec);
+        g_log_file.open(log_dir / L"log.txt", std::ios::trunc);
+        Console::SetSink(FileLogSink);
+    }
 
     // Route injector internals (spdlog) into the GUI console.
     spdlog::set_level(spdlog::level::info);
@@ -860,6 +1031,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                              WS_OVERLAPPEDWINDOW, x, y, win_w, win_h, nullptr,
                              nullptr, wc.hInstance, nullptr);
     if (!g_hwnd) return 1;
+
+    EnableGlassWindow(g_hwnd);  // dark mode + acrylic system backdrop
 
     if (!CreateDeviceD3D(g_hwnd)) {
         CleanupDeviceD3D();
@@ -980,16 +1153,25 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             ImGui::SetCursorScreenPos(ImVec2(header_pos.x, header_pos.y + header_h));
         }
 
-        if (ImGui::BeginTabBar("main_tabs", ImGuiTabBarFlags_None)) {
-            float dt_poll = dt;
-            if (ImGui::BeginTabItem("Injector")) { RenderInjectorTab(dt_poll); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Editor"))   { RenderEditorTab();   ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Scripts"))  { RenderScriptsTab();  ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Console"))  { RenderConsoleTab();  ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Offsets"))  { RenderOffsetsTab();  ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Settings")) { RenderSettingsTab(); ImGui::EndTabItem(); }
-            ImGui::EndTabBar();
+        // SaaS layout: left rail + content card area
+        const float rail_w = 186.0f;
+        ImGui::BeginChild("##rail", ImVec2(rail_w, 0), false,
+                          ImGuiWindowFlags_NoScrollbar);
+        RenderRail(rail_w - 16.0f);
+        ImGui::EndChild();
+
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::BeginChild("##content", ImVec2(0, 0), true,
+                          ImGuiWindowFlags_NoScrollbar);
+        switch (g_page) {
+            case Page::Injector: RenderInjectorTab(dt); break;
+            case Page::Editor:   RenderEditorTab();   break;
+            case Page::Scripts:  RenderScriptsTab();  break;
+            case Page::Console:  RenderConsoleTab();  break;
+            case Page::Offsets:  RenderOffsetsTab();  break;
+            case Page::Settings: RenderSettingsTab(); break;
         }
+        ImGui::EndChild();
 
         ImGui::End();
 
