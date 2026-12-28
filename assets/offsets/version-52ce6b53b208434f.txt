@@ -1,0 +1,200 @@
+# =============================================================
+# rbxoffsets — bundled profile (executor-relevant excerpt)
+# -------------------------------------------------------------
+# Source          : user-provided rbxoffsets dump
+# Roblox Version  : version-52ce6b53b208434f
+# Client          : RobloxPlayerBeta.exe (Windows x86_64)
+# Dumped At       : 23:46 24/12/2026 (GMT)
+# Notes           : This bundled file contains the classes executors need
+#                   most. Drop the FULL dump into
+#                   %APPDATA%\RobRush\offsets_profiles\ to load all entries.
+#                   FakeDataModel::Pointer is an RVA into the module.
+# =============================================================
+
+Instance::Capabilities = 0x78
+Instance::ChildrenEnd = 0x8
+Instance::ChildrenLayout = 0x1
+Instance::ChildrenStart = 0x70
+Instance::ClassDescriptor = 0x18
+Instance::ClassName = 0x8
+Instance::Name = 0x0
+Instance::NameContainer = 0x68
+Instance::Parent = 0x60
+
+FakeDataModel::Pointer = 0x940d350
+FakeDataModel::RealDataModel = 0x1f8
+
+DataModel::CreatorId = 0x198
+DataModel::GameId = 0x1a0
+DataModel::PlaceId = 0x1a8
+DataModel::PlaceVersion = 0x1c4
+
+ScriptContext::ScriptsDisabled = 0xb0
+
+LuaSourceContainer::CachedRemoteSource = 0xa0
+LuaSourceContainer::CachedRemoteSourceLoadState = 0xd8
+LuaSourceContainer::ScriptGuid = 0xb8
+
+BaseScript::Disabled = 0x11c
+BaseScript::LinkedSource = 0xf0
+Script::Source = 0x170
+ModuleScript::Source = 0x118
+
+Workspace::AirTurbulenceIntensity = 0x508
+Workspace::AllowThirdPartySales = 0x5bc
+Workspace::CurrentCamera = 0x4d0
+Workspace::DistributedGameTime = 0x4f0
+Workspace::FallHeightEnabled = 0x5be
+Workspace::StreamingAdaptiveRadius = 0x5bf
+Workspace::StreamingEnabledStorage = 0x5c0
+Workspace::StreamingMinRadius = 0x59c
+Workspace::StreamingTargetRadius = 0x5a0
+Workspace::ThrottleLevel = 0x5a4
+
+WorldRoot::AutoSimulate = 0x3c4
+WorldRoot::GravityDirection = 0x3a0
+WorldRoot::SimulationRate = 0x3bc
+WorldRoot::Wind = 0x3c0
+WorldRoot::WindDirection = 0x3ac
+
+Player::AccountAge = 0x394
+Player::AppearanceDidLoad = 0x3fc
+Player::AutoJumpEnabled = 0x3fd
+Player::CameraFieldOfView = 0x39c
+Player::CameraMaxZoomDistance = 0x3a0
+Player::CameraMinZoomDistance = 0x3a4
+Player::CameraViewportSize = 0x38c
+Player::CharacterAppearanceId = 0x338
+Player::DataComplexityLimit = 0x3b0
+Player::DataReady = 0x401
+Player::DevEnableMouseLock = 0x402
+Player::FollowUserId = 0x340
+Player::HealthDisplayDistance = 0x3d0
+Player::LocalPlayer = 0x118
+Player::MaxPlayers = 0x130
+Player::MaximumSimulationRadius = 0x3d8
+Player::NameDisplayDistance = 0x3e0
+Player::Neutral = 0x409
+Player::RespawnTime = 0x138
+Player::SimulationRadius = 0x3e8
+Player::TeamColor = 0x3ec
+Player::Teleported = 0x40a
+Player::User = 0xa0
+Player::VREnabled = 0x40d
+Player::VoiceChatVolume = 0x3f8
+
+Camera::Focus = 0xf0
+Camera::HeadLocked = 0x14c
+Camera::HeadScale = 0x130
+Camera::NearPlaneZ = 0x138
+Camera::OrthographicSize = 0x140
+Camera::Position = 0xe4
+Camera::Rotation = 0xc0
+Camera::VRTiltAndRollEnabled = 0x14d
+Camera::ViewStretch = 0x148
+Camera::focus = 0xf0
+
+Humanoid::AutoRotate = 0x1cd
+Humanoid::AutomaticScalingEnabled = 0x1ce
+Humanoid::BreakJointsOnDeath = 0x1d0
+Humanoid::CameraMaxDistance = 0x164
+Humanoid::CameraMinDistance = 0x168
+Humanoid::CameraOffset = 0x110
+Humanoid::EvaluateStateMachine = 0x1d1
+Humanoid::Health_XML = 0x184
+Humanoid::HipHeight = 0x188
+Humanoid::InternalBodyScale = 0x128
+Humanoid::InternalHeadScale = 0x190
+Humanoid::Jump = 0x1d4
+Humanoid::JumpHeight = 0x198
+Humanoid::MaxHealth = 0x1a0
+Humanoid::MaxSlopeAngle = 0x1a4
+Humanoid::MoveDirection = 0x134
+Humanoid::PlatformStand = 0x1d5
+Humanoid::RequiresNeck = 0x1d6
+Humanoid::Sit = 0x1d7
+Humanoid::Strafe = 0x1d8
+Humanoid::TargetPoint = 0x140
+Humanoid::UseJumpPower = 0x1d9
+Humanoid::WalkDirection = 0x14c
+Humanoid::WalkSpeed = 0x1c8
+Humanoid::WalkToPoint = 0x158
+
+BasePart::AudioCanCollide = 0x11f
+BasePart::BackParamA = 0xb0
+BasePart::BackParamB = 0xb4
+BasePart::BottomParamA = 0xc0
+BasePart::BottomParamB = 0xc4
+BasePart::CastShadow = 0x120
+BasePart::CollisionGroupReplicate = 0xb8
+BasePart::FrontParamA = 0xd0
+BasePart::FrontParamB = 0xd4
+BasePart::LeftParamA = 0xe0
+BasePart::LeftParamB = 0xe4
+BasePart::LocalTransparencyModifier = 0xf0
+BasePart::Locked = 0x121
+BasePart::Massless = 0x122
+BasePart::Primitive = 0x178
+BasePart::Reflectance = 0xf4
+BasePart::RightParamA = 0xf8
+BasePart::RightParamB = 0xfc
+BasePart::TopParamA = 0x108
+BasePart::TopParamB = 0x10c
+BasePart::Transparency = 0x118
+
+Primitive::Position = 0xd4
+Primitive::Rotation = 0xb0
+Primitive::Size = 0x1c4
+
+Model::ModelMeshCFrame = 0x100
+Model::ModelMeshData = 0xe0
+Model::ModelMeshSize = 0x130
+Model::ScaleFactor = 0x144
+Model::SlimHash = 0xe8
+Model::WorldPivotData = 0xf8
+
+Lighting::Ambient = 0xb8
+Lighting::Brightness = 0x104
+Lighting::ColorShift_Bottom = 0xc4
+Lighting::ColorShift_Top = 0xd0
+Lighting::EnvironmentDiffuseScale = 0x108
+Lighting::EnvironmentSpecularScale = 0x10c
+Lighting::ExposureCompensation = 0x110
+Lighting::FogColor = 0xdc
+Lighting::FogEnd = 0x118
+Lighting::FogStart = 0x11c
+Lighting::GeographicLatitude = 0x120
+Lighting::GlobalShadows = 0x134
+Lighting::OutdoorAmbient = 0xe8
+Lighting::ShadowColor = 0xf4
+Lighting::ShadowSoftness = 0x12c
+
+Team::AutoAssignable = 0xa4
+Team::AutoColorCharacters = 0xa5
+Team::ChildOrder = 0x98
+Team::Score = 0x9c
+Team::TeamColor = 0xa0
+
+GuiObject::Active = 0x340
+GuiObject::AnchorPoint = 0x2f0
+GuiObject::BackgroundTransparency = 0x2fc
+GuiObject::BorderSizePixel = 0x304
+GuiObject::ClipsDescendants = 0x341
+GuiObject::LayoutOrder = 0x314
+GuiObject::Position = 0x2a8
+GuiObject::Rotation = 0x32c
+GuiObject::Size = 0x2c8
+GuiObject::Visible = 0x345
+GuiObject::ZIndex = 0x33c
+
+GuiBase2D::AbsolutePosition = 0xf4
+GuiBase2D::AbsoluteSize = 0xfc
+GuiBase2D::AutoLocalize = 0x11c
+GuiBase3d::Color3 = 0xc0
+GuiBase3d::Transparency = 0xcc
+GuiBase3d::Visible = 0xd0
+
+HttpService::HttpEnabled = 0xa8
+Sound::SoundId = 0xb0
+Sound::Volume = 0x110
+Sound::Looped = 0x115

@@ -131,6 +131,8 @@ jobs:
           Copy-Item scripts/example.lua staging/scripts/example.lua
           New-Item -ItemType Directory -Force -Path staging/docs | Out-Null
           Copy-Item docs/OFFSETS.md staging/docs/OFFSETS.md
+          New-Item -ItemType Directory -Force -Path staging/assets/offsets | Out-Null
+          if (Test-Path "assets/offsets") { Copy-Item "assets/offsets/*.txt" staging/assets/offsets/ }
 
       - name: Package release
         shell: pwsh
