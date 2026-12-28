@@ -100,13 +100,20 @@ bool ParseFile(const fs::path& path, Profile& out) {
 std::vector<fs::path> SearchDirs() {
     std::vector<fs::path> dirs;
 
-    // 1. Bundled profiles, next to the EXE.
-    wchar_t exe[MAX_PATH] = {0};
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    dirs.push_back(fs::path(exe).parent_path() / "assets" / "offsets");
+    // Resolve OUR module (RobRush.dll when injected, RobRush.exe when hosted):
+    // GetModuleFileName(nullptr) would return the HOST executable's path
+    // (RobloxPlayerBeta.exe) inside the injected process — wrong.
+    HMODULE hSelf = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&LoadProfiles), &hSelf);
+    wchar_t self[MAX_PATH] = {0};
+    GetModuleFileNameW(hSelf, self, MAX_PATH);
+    fs::path self_dir = fs::path(self).parent_path();
 
-    // Also look beside the DLL/DLL-relative working copies.
-    dirs.push_back(fs::path(exe).parent_path() / "offsets");
+    // 1. Bundled profiles, shipped next to our binary.
+    dirs.push_back(self_dir / "assets" / "offsets");
+    dirs.push_back(self_dir / "offsets");
 
     // 2. User profiles (drop any rbxoffsets dump here).
     wchar_t* appdata = nullptr;
