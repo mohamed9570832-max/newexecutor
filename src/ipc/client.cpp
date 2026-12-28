@@ -88,35 +88,46 @@ std::string BuildOffsetsReport() {
 }
 
 void RunScript(const std::string& source) {
-    Environment::ExecuteString(source, "ipc");
+    try {
+        Environment::ExecuteString(source, "ipc");
+    } catch (const std::exception& e) {
+        Console::Error(std::string("Script execution error: ") + e.what());
+    } catch (...) {
+        Console::Error("Script execution failed with an unknown error");
+    }
 }
 
 void Dispatch(const std::string& msg) {
-    std::string cmd, rest;
-    SplitCommand(msg, cmd, rest);
+    // Never let a malformed/exceptional message kill Roblox.
+    try {
+        std::string cmd, rest;
+        SplitCommand(msg, cmd, rest);
 
-    if (cmd == Msg::kExec) {
-        if (rest.empty()) return;
-        if (Hooks::CapturedLuaState() != 0) {
-            std::thread(RunScript, rest).detach();
-        } else {
-            std::lock_guard<std::mutex> lock(g_mu);
-            if (g_pending_exec.size() + rest.size() > 4 * 1024 * 1024) {
-                g_pending_exec = rest;  // keep only the newest
-            } else if (!g_pending_exec.empty()) {
-                g_pending_exec += "\n" + rest;
+        if (cmd == Msg::kExec) {
+            if (rest.empty()) return;
+            if (Hooks::CapturedLuaState() != 0) {
+                std::thread(RunScript, rest).detach();
             } else {
-                g_pending_exec = rest;
+                std::lock_guard<std::mutex> lock(g_mu);
+                if (g_pending_exec.size() + rest.size() > 4 * 1024 * 1024) {
+                    g_pending_exec = rest;  // keep only the newest
+                } else if (!g_pending_exec.empty()) {
+                    g_pending_exec += "\n" + rest;
+                } else {
+                    g_pending_exec = rest;
+                }
+                PushOut(std::string(Msg::kLog) +
+                        "\tWARN\tNo Lua state yet — script queued until the game runs one");
             }
-            PushOut(std::string(Msg::kLog) +
-                    "\tWARN\tNo Lua state yet — script queued until the game runs one");
+
+        } else if (cmd == Msg::kReqOffsets) {
+            PushOut(std::string(Msg::kOffsets) + '\t' + BuildOffsetsReport());
+
+        } else if (cmd == Msg::kPing) {
+            PushOut(Msg::kPing);
         }
-
-    } else if (cmd == Msg::kReqOffsets) {
-        PushOut(std::string(Msg::kOffsets) + '\t' + BuildOffsetsReport());
-
-    } else if (cmd == Msg::kPing) {
-        PushOut(Msg::kPing);
+    } catch (...) {
+        // swallow: logging must stay non-fatal
     }
 }
 
@@ -228,6 +239,7 @@ void OnLuaStateCaptured() {
         Console::Info("Executing script queued by the host");
         std::thread(RunScript, queued).detach();
     }
+
 }
 
 }  // namespace IPC

@@ -75,6 +75,8 @@ IDXGISwapChain* g_pSwapChain = nullptr;
 ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
 HWND g_hwnd = nullptr;
 bool g_running = true;
+ImFont* g_font_title = nullptr;
+ImFont* g_font_mono = nullptr;
 
 bool CreateDeviceD3D(HWND hWnd);
 void CleanupDeviceD3D();
@@ -226,6 +228,7 @@ void HandleIpc(const std::string& msg) {
 
     if (cmd == IPC::Msg::kHello) {
         Console::Info("Core attached (RobRush.dll v" + rest + ")");
+        IPC::SendToDll(IPC::Msg::kReqOffsets);  // populate the Offsets tab
     } else if (cmd == IPC::Msg::kLog) {
         // LOG\t<LEVEL>\t<line>
         auto t1 = rest.find('\t');
@@ -274,6 +277,23 @@ void DoInject(DWORD pid) {
         Console::Error("Injection failed — check the console for details");
     }
     g_injecting = false;
+}
+
+// Run the injector on a worker thread with full exception isolation: an
+// uncaught exception in any thread calls std::terminate and would kill the
+// whole GUI. This was the "app closes when I inject" bug.
+void StartInject(DWORD pid) {
+    std::thread([pid]() {
+        try {
+            DoInject(pid);
+        } catch (const std::exception& e) {
+            Console::Error(std::string("Injection error: ") + e.what());
+            g_injecting = false;
+        } catch (...) {
+            Console::Error("Injection failed with an unknown error");
+            g_injecting = false;
+        }
+    }).detach();
 }
 
 // ---------------------------------------------------------------------------
@@ -341,83 +361,116 @@ void ExecuteFromHost(const std::string& source, const std::string& name) {
 }
 
 // ---------------------------------------------------------------------------
-// Theme — dark, flat, rounded
+// Theme — compact "glass" dark: translucent panels over soft glow blobs
 // ---------------------------------------------------------------------------
 
 void ApplyAppTheme() {
-    ImGui::StyleColorsDark();
     ImGuiStyle& s = ImGui::GetStyle();
     s.WindowRounding = 0.0f;
-    s.FrameRounding = 6.0f;
-    s.GrabRounding = 5.0f;
+    s.FrameRounding = 8.0f;
+    s.GrabRounding = 8.0f;
     s.ScrollbarRounding = 8.0f;
-    s.TabRounding = 6.0f;
-    s.PopupRounding = 6.0f;
-    s.ChildRounding = 8.0f;
-    s.FramePadding = ImVec2(10, 6);
-    s.ItemSpacing = ImVec2(10, 8);
-    s.WindowPadding = ImVec2(14, 12);
+    s.TabRounding = 8.0f;
+    s.PopupRounding = 10.0f;
+    s.ChildRounding = 10.0f;
+    s.FramePadding = ImVec2(9, 4);
+    s.ItemSpacing = ImVec2(8, 6);
+    s.ItemInnerSpacing = ImVec2(6, 4);
+    s.WindowPadding = ImVec2(10, 10);
     s.WindowBorderSize = 0.0f;
     s.FrameBorderSize = 0.0f;
-    s.ScrollbarSize = 14.0f;
-    s.GrabMinSize = 10.0f;
+    s.ScrollbarSize = 12.0f;
+    s.GrabMinSize = 8.0f;
+    s.SeparatorTextBorderSize = 2.0f;
 
-    const ImVec4 bg(0.055f, 0.063f, 0.075f, 1.0f);        // #0E1013
-    const ImVec4 panel(0.086f, 0.094f, 0.110f, 1.0f);     // #161820
-    const ImVec4 child(0.090f, 0.098f, 0.114f, 1.0f);
-    const ImVec4 border(0.14f, 0.16f, 0.19f, 1.0f);
-    const ImVec4 text(0.84f, 0.86f, 0.89f, 1.0f);
-    const ImVec4 dim(0.42f, 0.46f, 0.53f, 1.0f);
-    const ImVec4 accent(0.42f, 0.36f, 0.91f, 1.0f);       // violet
-    const ImVec4 accentHi(0.49f, 0.42f, 0.92f, 1.0f);
-    const ImVec4 accentLo(0.35f, 0.29f, 0.82f, 1.0f);
+    const ImVec4 base(0.043f, 0.049f, 0.063f, 1.0f);
+    const ImVec4 text(0.90f, 0.91f, 0.94f, 1.0f);
+    const ImVec4 dim(0.50f, 0.53f, 0.60f, 1.0f);
+    const ImVec4 accent(0.545f, 0.486f, 1.0f, 1.0f);        // #8B7CFF
+    const ImVec4 accentHi(0.62f, 0.56f, 1.0f, 1.0f);
+    const ImVec4 accentLo(0.44f, 0.38f, 0.92f, 1.0f);
+    const ImVec4 glass(1.0f, 1.0f, 1.0f, 0.045f);
+    const ImVec4 glassHi(1.0f, 1.0f, 1.0f, 0.08f);
+    const ImVec4 glassHi2(1.0f, 1.0f, 1.0f, 0.12f);
+    const ImVec4 line(1.0f, 1.0f, 1.0f, 0.10f);
+    const ImVec4 green(0.20f, 0.72f, 0.45f, 1.0f);
+    const ImVec4 red(0.87f, 0.32f, 0.28f, 1.0f);
+    const ImVec4 amber(0.90f, 0.62f, 0.16f, 1.0f);
+    (void)base; (void)green; (void)red; (void)amber;
 
     ImVec4* c = s.Colors;
     c[ImGuiCol_Text]                 = text;
     c[ImGuiCol_TextDisabled]         = dim;
-    c[ImGuiCol_WindowBg]             = bg;
-    c[ImGuiCol_ChildBg]              = child;
-    c[ImGuiCol_PopupBg]              = panel;
-    c[ImGuiCol_Border]               = border;
+    c[ImGuiCol_WindowBg]             = ImVec4(0.043f, 0.049f, 0.063f, 0.82f);
+    c[ImGuiCol_ChildBg]              = glass;
+    c[ImGuiCol_PopupBg]              = ImVec4(0.07f, 0.08f, 0.10f, 0.97f);
+    c[ImGuiCol_Border]               = line;
     c[ImGuiCol_BorderShadow]         = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg]              = panel;
-    c[ImGuiCol_FrameBgHovered]       = ImVec4(0.11f, 0.12f, 0.14f, 1.0f);
-    c[ImGuiCol_FrameBgActive]        = ImVec4(0.13f, 0.14f, 0.17f, 1.0f);
-    c[ImGuiCol_TitleBg]              = bg;
-    c[ImGuiCol_TitleBgActive]        = bg;
-    c[ImGuiCol_MenuBarBg]            = panel;
-    c[ImGuiCol_ScrollbarBg]          = bg;
-    c[ImGuiCol_ScrollbarGrab]        = border;
-    c[ImGuiCol_ScrollbarGrabHovered] = dim;
+    c[ImGuiCol_FrameBg]              = glass;
+    c[ImGuiCol_FrameBgHovered]       = glassHi;
+    c[ImGuiCol_FrameBgActive]        = glassHi2;
+    c[ImGuiCol_TitleBg]              = ImVec4(0.043f, 0.049f, 0.063f, 1.0f);
+    c[ImGuiCol_TitleBgActive]        = ImVec4(0.043f, 0.049f, 0.063f, 1.0f);
+    c[ImGuiCol_MenuBarBg]            = glass;
+    c[ImGuiCol_ScrollbarBg]          = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab]        = ImVec4(1, 1, 1, 0.14f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1, 1, 1, 0.25f);
     c[ImGuiCol_ScrollbarGrabActive]  = accent;
     c[ImGuiCol_CheckMark]            = accent;
     c[ImGuiCol_SliderGrab]           = accent;
     c[ImGuiCol_SliderGrabActive]     = accentHi;
-    c[ImGuiCol_Button]               = panel;
-    c[ImGuiCol_ButtonHovered]        = ImVec4(0.12f, 0.13f, 0.16f, 1.0f);
-    c[ImGuiCol_ButtonActive]         = ImVec4(0.15f, 0.16f, 0.20f, 1.0f);
-    c[ImGuiCol_Header]               = panel;
-    c[ImGuiCol_HeaderHovered]        = accentLo;
-    c[ImGuiCol_HeaderActive]         = accent;
-    c[ImGuiCol_Separator]            = border;
+    c[ImGuiCol_Button]               = glass;
+    c[ImGuiCol_ButtonHovered]        = glassHi;
+    c[ImGuiCol_ButtonActive]         = glassHi2;
+    c[ImGuiCol_Header]               = glass;
+    c[ImGuiCol_HeaderHovered]        = ImVec4(accent.x, accent.y, accent.z, 0.40f);
+    c[ImGuiCol_HeaderActive]         = ImVec4(accent.x, accent.y, accent.z, 0.55f);
+    c[ImGuiCol_Separator]            = line;
     c[ImGuiCol_SeparatorHovered]     = accent;
     c[ImGuiCol_SeparatorActive]      = accent;
-    c[ImGuiCol_ResizeGrip]           = border;
+    c[ImGuiCol_ResizeGrip]           = line;
     c[ImGuiCol_ResizeGripHovered]    = accent;
     c[ImGuiCol_ResizeGripActive]     = accent;
-    c[ImGuiCol_Tab]                  = bg;
-    c[ImGuiCol_TabHovered]           = accent;
+    c[ImGuiCol_Tab]                  = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TabHovered]           = glassHi;
     c[ImGuiCol_PlotLines]            = accent;
     c[ImGuiCol_PlotHistogram]        = accent;
-    c[ImGuiCol_TableHeaderBg]        = panel;
-    c[ImGuiCol_TableRowBg]           = bg;
-    c[ImGuiCol_TableRowBgAlt]        = child;
-    c[ImGuiCol_TextSelectedBg]       = ImVec4(accent.x, accent.y, accent.z, 0.35f);
+    c[ImGuiCol_TableHeaderBg]        = glassHi;
+    c[ImGuiCol_TableRowBg]           = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TableRowBgAlt]        = glass;
+    c[ImGuiCol_TextSelectedBg]       = ImVec4(accent.x, accent.y, accent.z, 0.30f);
     c[ImGuiCol_DragDropTarget]       = accent;
+
+    // Selected tab: accent pill. The enum name differs across imgui versions.
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19000
+    c[ImGuiCol_TabSelected]          = accentLo;
+#else
+    c[ImGuiCol_TabActive]            = accentLo;
+#endif
 }
 
-// Backwards-compatible alias for older ImGui headers (TabSelected vs TabActive).
-// (Kept minimal: if the column names change, only this theme function moves.)
+// Soft radial glow — layered translucent circles (fake glass backdrop).
+void GlowBlob(ImDrawList* dl, const ImVec2& center, float radius,
+              const ImVec4& color, int layers) {
+    for (int i = layers; i >= 1; --i) {
+        float t = static_cast<float>(i) / static_cast<float>(layers);
+        ImVec4 cc = color;
+        cc.w = color.w * (1.0f - t * 0.85f);
+        dl->AddCircleFilled(center, radius * t,
+                            ImGui::ColorConvertFloat4ToU32(cc), 48);
+    }
+}
+
+// Accent "primary" pill button.
+bool PrimaryButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.545f, 0.486f, 1.0f, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.62f, 0.56f, 1.0f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.44f, 0.38f, 0.92f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+    bool pressed = ImGui::Button(label, size);
+    ImGui::PopStyleColor(4);
+    return pressed;
+}
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -440,7 +493,7 @@ void RenderInjectorTab(float pid_poll_dt) {
     }
 
     // Status cards
-    ImGui::BeginChild("cards", ImVec2(0, 118), true);
+    ImGui::BeginChild("cards", ImVec2(0, 92), true);
     float w = ImGui::GetContentRegionAvail().x / 3.0f;
 
     ImGui::BeginGroup();
@@ -488,9 +541,8 @@ void RenderInjectorTab(float pid_poll_dt) {
 
     // Action row
     ImGui::BeginDisabled(!cached_pid || !fs::exists(DllPath()) || g_injecting.load());
-    if (ImGui::Button("Inject RobRush.dll", ImVec2(220, 40))) {
-        DWORD pid = cached_pid;
-        std::thread(DoInject, pid).detach();
+    if (PrimaryButton("Inject RobRush.dll", ImVec2(200, 34))) {
+        StartInject(cached_pid);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -502,8 +554,7 @@ void RenderInjectorTab(float pid_poll_dt) {
     // Auto-inject: fire once per Roblox process, never while a run is active.
     if (g_auto_inject && cached_pid && cached_pid != g_injected_pid &&
         !g_injecting.load() && fs::exists(DllPath())) {
-        DWORD pid = cached_pid;
-        std::thread(DoInject, pid).detach();
+        StartInject(cached_pid);
     }
 ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.46f, 0.53f, 1.0f));
@@ -516,7 +567,7 @@ ImGui::Spacing();
 
 void RenderEditorTab() {
     // Toolbar
-    if (ImGui::Button("Execute", ImVec2(110, 32))) {
+    if (PrimaryButton("Execute", ImVec2(104, 30))) {
         if (!g_editor.empty()) ExecuteFromHost(g_editor, g_active_script);
     }
     ImGui::SameLine();
@@ -558,7 +609,7 @@ void RenderEditorTab() {
 }
 
 void RenderScriptsTab() {
-    float left_w = 320.0f;
+    float left_w = 286.0f;
     ImGui::BeginChild("scriptlist", ImVec2(left_w, 0), true);
     ImGui::TextDisabled("scripts/");
     ImGui::Separator();
@@ -646,6 +697,7 @@ void RenderConsoleTab() {
     ImGui::Checkbox("Auto-scroll", &g_autoscroll);
 
     ImGui::BeginChild("log", ImVec2(0, 0), true);
+    if (g_font_mono) ImGui::PushFont(g_font_mono);
     std::string snap = Console::Snapshot();
     // Colorize per line.
     size_t start = 0;
@@ -658,6 +710,7 @@ void RenderConsoleTab() {
     }
     if (g_autoscroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4)
         ImGui::SetScrollHereY(1.0f);
+    if (g_font_mono) ImGui::PopFont();
     ImGui::EndChild();
 }
 
@@ -737,13 +790,13 @@ void RenderSettingsTab() {
     }
 
     ImGui::Spacing();
-    if (ImGui::Button("Save settings", ImVec2(160, 32))) {
+    if (PrimaryButton("Save settings", ImVec2(150, 30))) {
         Config::Save();
         Console::Info("Settings saved to %APPDATA%\\RobRush\\config.ini");
         Console::Info("Hotkey/folder changes apply on the next injection");
     }
     ImGui::SameLine();
-    if (ImGui::Button("Open workspace folder", ImVec2(200, 32))) {
+    if (ImGui::Button("Open workspace folder", ImVec2(190, 30))) {
         ShellExecuteW(nullptr, L"open", WorkspaceDir().c_str(), nullptr, nullptr,
                       SW_SHOWNORMAL);
     }
@@ -797,7 +850,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                       nullptr, L"RobRushHost", nullptr};
     RegisterClassExW(&wc);
 
-    int win_w = 1180, win_h = 740;
+    int win_w = 980, win_h = 620;
     RECT work = {};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     int x = work.left + ((work.right - work.left) - win_w) / 2;
@@ -823,6 +876,26 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;
 
+    // Segoe UI body + semibold title — dramatically better than the default
+    // bitmap font. Falls back to the built-in font if the TTFs are missing.
+    {
+        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2013, 0x2026,
+                                         0x25A0, 0x25CF, 0};
+        wchar_t windir[MAX_PATH];
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        fs::path fonts = fs::path(windir) / "Fonts";
+        ImFont* body = io.Fonts->AddFontFromFileTTF(
+            (fonts / "segoeui.ttf").string().c_str(), 16.0f, nullptr, ranges);
+        if (!body) body = io.Fonts->AddFontDefault();
+        g_font_title = io.Fonts->AddFontFromFileTTF(
+            (fonts / "seguisb.ttf").string().c_str(), 24.0f, nullptr, ranges);
+        g_font_mono = io.Fonts->AddFontFromFileTTF(
+            (fonts / "consola.ttf").string().c_str(), 14.0f, nullptr, ranges);
+        if (!g_font_title) g_font_title = body;
+        if (!g_font_mono) g_font_mono = body;
+        if (body) io.FontDefault = body;
+    }
+
     ApplyAppTheme();
     ImGui_ImplWin32_Init(g_hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
@@ -838,6 +911,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         }
         if (!g_running) break;
 
+        try {  // an escaping throw would std::terminate the GUI — stop here instead
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - last_frame).count();
         last_frame = now;
@@ -846,11 +920,23 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
+        // Glass backdrop: soft glow blobs behind the (translucent) main window.
+        {
+            ImDrawList* bg = ImGui::GetBackgroundDrawList();
+            ImVec2 vp = ImGui::GetMainViewport()->Size;
+            GlowBlob(bg, ImVec2(vp.x * 0.85f, vp.y * 0.08f), 420.0f,
+                     ImVec4(0.545f, 0.486f, 1.0f, 0.16f), 8);
+            GlowBlob(bg, ImVec2(vp.x * 0.10f, vp.y * 0.90f), 380.0f,
+                     ImVec4(0.15f, 0.75f, 0.70f, 0.12f), 8);
+            GlowBlob(bg, ImVec2(vp.x * 0.48f, vp.y * 0.38f), 240.0f,
+                     ImVec4(0.90f, 0.30f, 0.70f, 0.08f), 7);
+        }
+
         ImGuiViewport* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 10));
         ImGui::Begin("##main", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
@@ -858,17 +944,41 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                          ImGuiWindowFlags_NoSavedSettings);
         ImGui::PopStyleVar();
 
-        // Header
-        ImGui::Text("RobRush");
-        ImGui::SameLine();
-        ImGui::TextDisabled("v" ROBRUSH_VERSION);
-        ImGui::SameLine(ImGui::GetWindowWidth() - 220.0f);
-        if (IPC::IsConnected()) {
-            ImGui::TextColored(ImVec4(0.20f, 0.72f, 0.45f, 1.0f), "CORE ATTACHED");
-        } else {
-            ImGui::TextColored(ImVec4(0.42f, 0.46f, 0.53f, 1.0f), "CORE OFFLINE");
+        // Header: brand + version + connection pill
+        {
+            ImVec2 header_pos = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+
+            float title_h = ImGui::GetTextLineHeight();
+            if (g_font_title) ImGui::PushFont(g_font_title);
+            title_h = ImGui::GetTextLineHeight();
+            ImGui::TextUnformatted("RobRush");
+            if (g_font_title) ImGui::PopFont();
+            float header_h = title_h + 12.0f;
+
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(header_pos.y + (title_h - ImGui::GetTextLineHeight()) * 0.6f);
+            ImGui::TextDisabled("v" ROBRUSH_VERSION);
+
+            // Right-aligned status pill, vertically centered on the title.
+            bool conn = IPC::IsConnected();
+            float pill_w = 148.0f;
+            float pill_h = ImGui::GetTextLineHeight() + 10.0f;
+            float pill_y = header_pos.y + (title_h - pill_h) * 0.5f + 2.0f;
+            ImVec2 a(ImGui::GetWindowWidth() - pill_w - 14.0f, pill_y);
+            ImVec2 b(a.x + pill_w, a.y + pill_h);
+            ImU32 fill = ImGui::ColorConvertFloat4ToU32(
+                conn ? ImVec4(0.20f, 0.72f, 0.45f, 0.16f) : ImVec4(1, 1, 1, 0.06f));
+            ImU32 dot = ImGui::ColorConvertFloat4ToU32(
+                conn ? ImVec4(0.20f, 0.72f, 0.45f, 1.0f) : ImVec4(0.50f, 0.53f, 0.60f, 1.0f));
+            ImU32 edge = ImGui::ColorConvertFloat4ToU32(ImVec4(1, 1, 1, 0.12f));
+            dl->AddRectFilled(a, b, fill, 12.0f);
+            dl->AddRect(a, b, edge, 12.0f);
+            dl->AddCircleFilled(ImVec2(a.x + 16.0f, (a.y + b.y) * 0.5f), 4.0f, dot, 16);
+            ImGui::SetCursorScreenPos(ImVec2(a.x + 28.0f, a.y + 5.0f));
+            ImGui::TextUnformatted(conn ? "CORE ATTACHED" : "CORE OFFLINE");
+            ImGui::SetCursorScreenPos(ImVec2(header_pos.x, header_pos.y + header_h));
         }
-        ImGui::Separator();
 
         if (ImGui::BeginTabBar("main_tabs", ImGuiTabBarFlags_None)) {
             float dt_poll = dt;
@@ -892,6 +1002,10 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
         g_pSwapChain->Present(1, 0);  // vsync — GUI app, keep it calm
+        } catch (...) {
+            Console::Error("Unhandled error in the render loop — stopping");
+            break;
+        }
     }
 
     ImGui_ImplDX11_Shutdown();

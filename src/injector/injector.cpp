@@ -2,7 +2,6 @@
 #include "injector/syscall.hpp"
 
 #include <Psapi.h>
-#include <TlHelp32.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -56,54 +55,60 @@ uint32_t RvaToRaw(PEInfo& info, uint32_t rva) {
     return 0;
 }
 
-// Find a thread whose RIP sits inside RobloxPlayerBeta.exe, skipping ntdll
-// (hijacking waiting threads inside ntdll causes crashes / freezes).
-HANDLE FindHijackableThread(DWORD pid, uintptr_t mainBase, size_t mainSize,
-                            uintptr_t ntdllBase, uintptr_t ntdllEnd) {
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return nullptr;
+// Resolve a function in the TARGET's module by parsing its export table with
+// ReadProcessMemory. We must not reuse our own process's resolved addresses:
+// anti-tamper (Hyperion) re-randomizes system DLL bases per process.
+uintptr_t ResolveRemoteExport(HANDLE hProcess, uintptr_t mod_base,
+                              const char* func_name) {
+    if (!mod_base) return 0;
 
-    THREADENTRY32 te{};
-    te.dwSize = sizeof(te);
+    auto read = [&](void* dst, uintptr_t addr, size_t n) {
+        SIZE_T got = 0;
+        return ReadProcessMemory(hProcess, reinterpret_cast<LPCVOID>(addr), dst,
+                                 n, &got) && got == n;
+    };
+    auto rva_read = [&](void* dst, uintptr_t rva, size_t n) {
+        return read(dst, mod_base + rva, n);
+    };
 
-    HANDLE hThread = nullptr;
+    IMAGE_DOS_HEADER dos{};
+    if (!rva_read(&dos, 0, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE)
+        return 0;
+    IMAGE_NT_HEADERS64 nt{};
+    if (!rva_read(&nt, dos.e_lfanew, sizeof(nt)) ||
+        nt.Signature != IMAGE_NT_SIGNATURE)
+        return 0;
 
-    if (Thread32First(snapshot, &te)) {
-        do {
-            if (te.th32OwnerProcessID != pid) continue;
+    const auto& exp_dir =
+        nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!exp_dir.Size) return 0;
 
-            HANDLE h = OpenThread(THREAD_ALL_ACCESS, FALSE, te.th32ThreadID);
-            if (!h) continue;
+    IMAGE_EXPORT_DIRECTORY exp{};
+    if (!rva_read(&exp, exp_dir.VirtualAddress, sizeof(exp))) return 0;
+    if (!exp.NumberOfNames || !exp.AddressOfNames) return 0;
 
-            CONTEXT ctx{};
-            ctx.ContextFlags = CONTEXT_CONTROL;
-            if (!GetThreadContext(h, &ctx)) {
-                CloseHandle(h);
-                continue;
-            }
+    std::vector<DWORD> names(exp.NumberOfNames);
+    if (!rva_read(names.data(), exp.AddressOfNames,
+                  names.size() * sizeof(DWORD)))
+        return 0;
+    std::vector<WORD> ords(exp.NumberOfNames);
+    if (!rva_read(ords.data(), exp.AddressOfNameOrdinals,
+                  ords.size() * sizeof(WORD)))
+        return 0;
+    std::vector<DWORD> funcs(exp.NumberOfFunctions);
+    if (!rva_read(funcs.data(), exp.AddressOfFunctions,
+                  funcs.size() * sizeof(DWORD)))
+        return 0;
 
-            uintptr_t rip = static_cast<uintptr_t>(ctx.Rip);
-
-            // Skip threads sitting in ntdll (waiting threads).
-            if (ntdllBase && rip >= ntdllBase && rip < ntdllEnd) {
-                CloseHandle(h);
-                continue;
-            }
-
-            // Prefer threads inside the main module.
-            if (rip >= mainBase && rip < mainBase + mainSize) {
-                spdlog::info("Found hijackable thread (TID {}): RIP = 0x{:X}",
-                             te.th32ThreadID, rip);
-                hThread = h;
-                break;
-            }
-
-            CloseHandle(h);
-        } while (Thread32Next(snapshot, &te));
+    for (size_t i = 0; i < names.size(); ++i) {
+        char name[64] = {0};
+        if (!rva_read(name, names[i], sizeof(name) - 1)) continue;
+        if (std::strcmp(name, func_name) != 0) continue;
+        WORD ordinal = ords[i];
+        if (ordinal >= funcs.size()) return 0;
+        return mod_base + funcs[ordinal];
     }
-
-    CloseHandle(snapshot);
-    return hThread;
+    return 0;
 }
 
 }  // namespace
@@ -124,9 +129,10 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
     spdlog::info("Mapping image: size=0x{:x} base=0x{:x}",
                  info.size_of_image, info.preferred_base);
 
-    // Phase 1: Allocate remote memory
+    // Phase 1: Allocate remote memory.
+    // One extra page after the image holds the entry stub (Phase 7).
     PVOID remote_base = nullptr;
-    SIZE_T region_size = info.size_of_image;
+    SIZE_T region_size = info.size_of_image + 0x1000;
     NTSTATUS status = Syscall::NtAllocateVirtualMemory(
         hProcess, &remote_base, 0, &region_size,
         MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -272,85 +278,112 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
     }
     spdlog::info("Sections reprotected");
 
-    // Phase 7: Thread hijack
-    auto entry = reinterpret_cast<uintptr_t>(remote_base) + info.nt->OptionalHeader.AddressOfEntryPoint;
-    if (entry == reinterpret_cast<uintptr_t>(remote_base)) {
+    // Phase 7: run the entry point on a NEW thread.
+    //
+    // Hijacking an existing thread by repointing RIP at the entry is fatal:
+    // _DllMainCRTStartup eventually returns and pops a bogus return address
+    // off the hijacked thread's stack, crashing the host process instantly.
+    // Instead, a small stub is written into a scratch page right after the
+    // image; a fresh thread (NtCreateThreadEx) starts there, calls the entry
+    // with the correct arguments, and terminates itself.
+    if (!info.nt->OptionalHeader.AddressOfEntryPoint) {
         spdlog::error("No entry point");
         return false;
     }
+    auto entry = reinterpret_cast<uintptr_t>(remote_base) +
+                 info.nt->OptionalHeader.AddressOfEntryPoint;
     spdlog::info("Entry point at 0x{:X}", entry);
 
-    // Find RobloxPlayerBeta.exe base + size, and ntdll range
-    uintptr_t robloxBase = 0;
-    size_t robloxSize = 0;
-    HMODULE hMods[1024];
-    DWORD cbNeeded = 0;
-    if (EnumProcessModules(hProcess, hMods, sizeof(hMods), &cbNeeded)) {
-        for (unsigned int i = 0; i < (cbNeeded / sizeof(HMODULE)); ++i) {
-            wchar_t name[MAX_PATH];
-            if (GetModuleBaseNameW(hProcess, hMods[i], name, MAX_PATH)) {
-                if (wcscmp(name, L"RobloxPlayerBeta.exe") == 0) {
-                    robloxBase = reinterpret_cast<uintptr_t>(hMods[i]);
-                    MODULEINFO mi{};
-                    if (GetModuleInformation(hProcess, hMods[i], &mi, sizeof(mi))) {
-                        robloxSize = mi.SizeOfImage;
-                    }
+    // Find kernel32.dll inside the TARGET process.
+    uintptr_t remote_k32 = 0;
+    {
+        HMODULE hMods[1024];
+        DWORD cbNeeded = 0;
+        if (EnumProcessModules(hProcess, hMods, sizeof(hMods), &cbNeeded)) {
+            for (unsigned int i = 0; i < (cbNeeded / sizeof(HMODULE)); ++i) {
+                wchar_t name[MAX_PATH];
+                if (GetModuleBaseNameW(hProcess, hMods[i], name, MAX_PATH) &&
+                    _wcsicmp(name, L"kernel32.dll") == 0) {
+                    remote_k32 = reinterpret_cast<uintptr_t>(hMods[i]);
                     break;
                 }
             }
         }
     }
-    if (!robloxBase || !robloxSize) {
-        spdlog::error("Could not locate RobloxPlayerBeta.exe");
-        return false;
-    }
-    spdlog::info("Roblox base=0x{:X} size=0x{:X}", robloxBase, robloxSize);
-
-    HMODULE ntdllLocal = GetModuleHandleW(L"ntdll.dll");
-    uintptr_t ntdllBase = reinterpret_cast<uintptr_t>(ntdllLocal);
-    // Approximate ntdll range (2 MB is enough for the .text section)
-    uintptr_t ntdllEnd = ntdllBase + 0x200000;
-    spdlog::info("ntdll range: 0x{:X} - 0x{:X}", ntdllBase, ntdllEnd);
-
-    DWORD pid = GetProcessId(hProcess);
-    spdlog::info("Searching for hijackable thread in PID {}...", pid);
-    HANDLE hThread = FindHijackableThread(pid, robloxBase, robloxSize,
-                                          ntdllBase, ntdllEnd);
-    if (!hThread) {
-        spdlog::error("No suitable thread found for hijacking");
+    if (!remote_k32) {
+        spdlog::error("Could not locate kernel32.dll in the target");
         return false;
     }
 
-    spdlog::info("Suspending thread...");
-    if (SuspendThread(hThread) == static_cast<DWORD>(-1)) {
-        spdlog::error("SuspendThread failed: {}", GetLastError());
-        CloseHandle(hThread);
+    uintptr_t exit_thread = ResolveRemoteExport(hProcess, remote_k32, "ExitThread");
+    if (!exit_thread) {
+        // Fallback: our own kernel32 (same boot => normally the same base).
+        exit_thread = reinterpret_cast<uintptr_t>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitThread"));
+    }
+    if (!exit_thread) {
+        spdlog::error("Could not resolve ExitThread");
+        return false;
+    }
+    spdlog::info("kernel32!ExitThread in target: 0x{:X}", exit_thread);
+
+    // Scratch page right after the mapped image (still RWX from allocation).
+    auto stub_addr = reinterpret_cast<uint8_t*>(remote_base) + info.size_of_image;
+
+    uint8_t stub[64];
+    size_t stub_len = 0;
+    auto put = [&stub, &stub_len](const void* data, size_t n) {
+        std::memcpy(stub + stub_len, data, n);
+        stub_len += n;
+    };
+
+    static const uint8_t kMovRcxImm64[] = {0x48, 0xB9};
+    static const uint8_t kMovRdx1[]     = {0x48, 0xC7, 0xC2, 0x01, 0x00, 0x00, 0x00};
+    static const uint8_t kXorR8[]       = {0x4D, 0x31, 0xC0};
+    static const uint8_t kMovRaxImm64[] = {0x48, 0xB8};
+    static const uint8_t kSubRsp28[]    = {0x48, 0x83, 0xEC, 0x28};
+    static const uint8_t kCallRax[]     = {0x48, 0xFF, 0xD0};
+    static const uint8_t kAddRsp28[]    = {0x48, 0x83, 0xC4, 0x28};
+    static const uint8_t kXorEcx[]      = {0x31, 0xC9};
+    static const uint8_t kJmpRax[]      = {0x48, 0xFF, 0xE0};
+
+    uint64_t hmod64  = reinterpret_cast<uint64_t>(remote_base);
+    uint64_t entry64 = static_cast<uint64_t>(entry);
+    uint64_t exit64  = static_cast<uint64_t>(exit_thread);
+
+    put(kMovRcxImm64, 3); put(&hmod64, 8);   // mov rcx, hModule
+    put(kMovRdx1, 7);                        // mov rdx, DLL_PROCESS_ATTACH
+    put(kXorR8, 3);                          // xor r8, r8   (lpvReserved)
+    put(kMovRaxImm64, 2); put(&entry64, 8);  // mov rax, entry
+    put(kSubRsp28, 4);                       // sub rsp, 0x28 (shadow space)
+    put(kCallRax, 3);                        // call rax
+    put(kAddRsp28, 4);                       // add rsp, 0x28
+    put(kXorEcx, 2);                         // xor ecx, ecx (exit code)
+    put(kMovRaxImm64, 2); put(&exit64, 8);   // mov rax, ExitThread
+    put(kJmpRax, 3);                         // jmp rax (thread exits)
+
+    status = Syscall::NtWriteVirtualMemory(hProcess, stub_addr, stub, stub_len,
+                                           &written);
+    if (status != 0) {
+        spdlog::error("Stub write failed: 0x{:x}", status);
         return false;
     }
 
-    CONTEXT ctx{};
-    ctx.ContextFlags = CONTEXT_CONTROL;
-    if (!GetThreadContext(hThread, &ctx)) {
-        spdlog::error("GetThreadContext failed: {}", GetLastError());
-        ResumeThread(hThread);
-        CloseHandle(hThread);
+    HANDLE hThread = nullptr;
+    status = Syscall::NtCreateThreadEx(&hThread, THREAD_ALL_ACCESS, nullptr,
+                                       hProcess, stub_addr, nullptr, 0, 0, 0,
+                                       0, nullptr);
+    if (status != 0 || !hThread) {
+        spdlog::error("NtCreateThreadEx failed: 0x{:x}", status);
         return false;
     }
-    spdlog::info("Old RIP = 0x{:X}", static_cast<uintptr_t>(ctx.Rip));
+    spdlog::info("Entry thread created — DllMain is running");
 
-    ctx.Rip = entry;
-    if (!SetThreadContext(hThread, &ctx)) {
-        spdlog::error("SetThreadContext failed: {}", GetLastError());
-        ResumeThread(hThread);
-        CloseHandle(hThread);
-        return false;
-    }
-    spdlog::info("New RIP = 0x{:X}", entry);
-
-    ResumeThread(hThread);
+    // The entry returns once DllMain has spawned the init thread, so the
+    // thread exits and the handle signals. A crash inside DllMain also
+    // terminates the thread — either way we do not hang forever.
+    WaitForSingleObject(hThread, 10000);
     CloseHandle(hThread);
-
-    spdlog::info("Thread resumed. DllMain should be executing now.");
     return true;
 }
 

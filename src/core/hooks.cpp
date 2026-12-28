@@ -3,8 +3,6 @@
 #include "core/offset_scanner.hpp"
 #include "core/roblox.hpp"
 #include "gui/gui.hpp"
-#include "ipc/client.hpp"
-#include "unc/environment.hpp"
 #include "utils/config.hpp"
 
 #include <MinHook.h>
@@ -48,8 +46,6 @@ using LuauLoadFn = int(__fastcall*)(void*, const char*, const char*, size_t, voi
 LuauLoadFn g_orig_luau_load = nullptr;
 
 std::atomic<uintptr_t> g_captured_lua_state{0};
-std::mutex g_env_mu;
-bool g_env_initialized = false;
 
 bool InitImGui(IDXGISwapChain* swapchain) {
     if (FAILED(swapchain->GetDevice(__uuidof(ID3D11Device), (void**)&g_device))) {
@@ -127,16 +123,14 @@ int __fastcall LuauLoadHook(void* lua_state, const char* chunkname,
                             const char* source, size_t size, void* env) {
     int result = g_orig_luau_load(lua_state, chunkname, source, size, env);
 
+    // Capture only. Environment initialization (registering ~80 closures)
+    // must NOT run here: we are inside Roblox's luau_load call and pushing
+    // onto this stack mid-compilation corrupts it. core.cpp initializes the
+    // environment from our own thread once a state is captured.
     uintptr_t L = reinterpret_cast<uintptr_t>(lua_state);
     if (L && g_captured_lua_state.load() == 0) {
         g_captured_lua_state.store(L);
-        std::lock_guard<std::mutex> lock(g_env_mu);
-        if (!g_env_initialized) {
-            g_env_initialized = true;
-            Console::Info("Lua state captured via luau_load");
-            Environment::Initialize(L);
-            IPC::OnLuaStateCaptured();
-        }
+        Console::Info("Lua state captured via luau_load");
     }
     return result;
 }
