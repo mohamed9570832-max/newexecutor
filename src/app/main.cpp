@@ -1016,9 +1016,12 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     Console::Info("RobRush host ready (pipe " +
                   std::string("\\\\.\\pipe\\RobRushIPC") + ")");
 
+    // Window/taskbar icon from the embedded resource (id 1).
+    HICON hAppIcon = reinterpret_cast<HICON>(LoadImageW(
+        hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE));
     WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L,
-                      hInstance, nullptr, nullptr, nullptr,
-                      nullptr, L"RobRushHost", nullptr};
+                      hInstance, hAppIcon, nullptr, nullptr,
+                      nullptr, L"RobRushHost", hAppIcon};
     RegisterClassExW(&wc);
 
     int win_w = 980, win_h = 620;

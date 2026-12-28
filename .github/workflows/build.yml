@@ -139,12 +139,18 @@ jobs:
         run: |
           $sha = "${{ github.sha }}".Substring(0, 7)
           Compress-Archive -Path staging/* -DestinationPath "RobRush-$sha.zip" -Force
+          $hash = (Get-FileHash "RobRush-$sha.zip" -Algorithm SHA256).Hash
+          "$hash  RobRush-$sha.zip" | Out-File -FilePath "SHA256SUMS.txt" -Encoding ascii
+          Write-Host "Verify with: certutil -hashfile RobRush-$sha.zip SHA256"
+          Write-Host "Expected:    $hash"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: RobRush-${{ github.sha }}
-          path: RobRush-*.zip
+          path: |
+            RobRush-*.zip
+            SHA256SUMS.txt
           retention-days: 60
 
       - name: Upload vcpkg log on failure
@@ -161,8 +167,16 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: RobRush ${{ github.ref_name }}
-          files: RobRush-*.zip
+          files: |
+            RobRush-*.zip
+            SHA256SUMS.txt
           generate_release_notes: true
+          body: |
+            **Verify before running:** the `SHA256SUMS.txt` in this release
+            contains the official hash of the zip. Check with
+            `certutil -hashfile RobRush-*.zip SHA256`. Windows/AV heuristic
+            flags are expected for an unsigned executor — see
+            docs/TRUST.md in the zip.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -172,7 +186,13 @@ jobs:
         with:
           tag_name: dev-${{ github.run_number }}
           name: RobRush dev build #${{ github.run_number }}
-          files: RobRush-*.zip
+          files: |
+            RobRush-*.zip
+            SHA256SUMS.txt
           prerelease: true
+          body: |
+            **Verify before running:** compare your download's SHA256 with
+            `SHA256SUMS.txt` (certutil -hashfile <zip> SHA256). Unsigned
+            build — antivirus heuristics may flag it; see docs/TRUST.md.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

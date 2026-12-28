@@ -1,14 +1,21 @@
 # RobRush — Roblox Luau Executor
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.1.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 ![Build](https://img.shields.io/github/actions/workflow/status/YOU/RobRush/build.yml)
 
-> Full internal Roblox executor framework. A modern desktop GUI (`RobRush.exe`)
-> drives a manual-mapped core (`RobRush.dll`) inside the Roblox process over a
-> named-pipe IPC channel: script editor, scripts browser, live console,
-> offsets diagnostics and settings — all in the EXE. In-game there is an ImGui
-> overlay with the same editor, toggled by a configurable hotkey.
+> Full internal Roblox executor framework. A modern glassy desktop GUI
+> (`RobRush.exe`, SaaS-style layout + acrylic backdrop) drives a manual-mapped
+> core (`RobRush.dll`) inside the Roblox process over a named-pipe IPC
+> channel: script editor, scripts browser, live console, offsets diagnostics
+> and settings — all in the EXE. In-game there is an ImGui overlay with the
+> same editor, toggled by a configurable hotkey.
+
+> ⚠️ **Windows flags the download as dangerous?** That is an expected
+> *heuristic* warning for an unsigned executor — not a confirmed trojan.
+> Verify your download against the published `SHA256SUMS.txt` and read
+> **[docs/TRUST.md](docs/TRUST.md)** for restore/whitelist steps and the
+> code-signing roadmap.
 
 ---
 
@@ -194,7 +201,7 @@ Push to `main` → workflow builds → artifact uploaded.
 **Download:**
 
 - Every push to `main` → dev prerelease at https://github.com/YOU/RobRush/releases (tag `dev-<run-number>`)
-- Tag `v1.0.0` → full release
+- Tag `v1.1.0` → full release
 - Any CI run → artifact under the run's "Artifacts" section
 
 ---
