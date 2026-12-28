@@ -24,7 +24,7 @@ bool EnsureRegistered(uintptr_t lua_state) {
         Console::Error("Add patterns to src/unc/lua_api.cpp for your Roblox build");
         return false;
     }
-    UnC::RegisterAllFunctions(reinterpret_cast<lua_State*>(lua_state));
+    UnC::RegisterAllFunctions(lua_state);  // signature takes uintptr_t
     g_registered = true;
     Console::Info("UNC environment ready");
     return true;
