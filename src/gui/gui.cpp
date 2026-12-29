@@ -1,4 +1,5 @@
 #include "gui/gui.hpp"
+
 #include "core/console.hpp"
 #include "core/hooks.hpp"
 #include "core/offsets.hpp"
@@ -8,10 +9,11 @@
 #include "unc/lua.hpp"
 #include "utils/config.hpp"
 
-#include <imgui.h>
-#include <imgui_stdlib.h>
+#include "thirdparty/nuklear/nuklear.h"
+#include "thirdparty/nuklear/nuklear_d3d11.h"
 
-#include <filesystem>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -19,179 +21,119 @@ namespace GUI {
 
 namespace {
 
-std::string g_editor_buffer;
+struct nk_context* g_ctx = nullptr;
+ID3D11DeviceContext* g_render_ctx = nullptr;
+int g_width = 0;
+int g_height = 0;
+
+// Editor state (Nuklear edit buffers are contiguous, NUL-terminated, fixed).
+char g_editor_buf[1 << 20];
+int g_editor_len = 0;
 char g_script_name[128] = "example.lua";
+
 std::vector<std::string> g_script_list;
 bool g_scan_needed = true;
 char g_new_script_name[128] = "";
 
-enum Tab {
-    TAB_EDITOR = 0,
-    TAB_SCRIPTS,
-    TAB_CONSOLE,
-    TAB_SETTINGS,
-    TAB_ABOUT,
-};
+int g_active_tab = 0;  // 0=Editor, 1=Scripts, 2=Console, 3=Settings, 4=About
+
+nk_color Nk(unsigned r, unsigned g, unsigned b, unsigned a = 255) {
+    return nk_color{static_cast<nk_byte>(r), static_cast<nk_byte>(g),
+                    static_cast<nk_byte>(b), static_cast<nk_byte>(a)};
+}
+
+void ApplyDarkTheme() {
+    struct nk_style* s = &g_ctx->style;
+    s->colors[NK_COLOR_TEXT]                 = Nk(224, 227, 233);
+    s->colors[NK_COLOR_WINDOW]               = Nk(14, 16, 22);
+    s->colors[NK_COLOR_HEADER]               = Nk(22, 26, 34);
+    s->colors[NK_COLOR_BORDER]               = Nk(48, 54, 66);
+    s->colors[NK_COLOR_BUTTON]               = Nk(26, 30, 38);
+    s->colors[NK_COLOR_BUTTON_HOVER]         = Nk(38, 44, 56);
+    s->colors[NK_COLOR_BUTTON_ACTIVE]        = Nk(48, 54, 66);
+    s->colors[NK_COLOR_TOGGLE]               = Nk(26, 30, 38);
+    s->colors[NK_COLOR_TOGGLE_HOVER]         = Nk(38, 44, 56);
+    s->colors[NK_COLOR_TOGGLE_CURSOR]        = Nk(51, 120, 240);
+    s->colors[NK_COLOR_SELECT]               = Nk(30, 34, 42);
+    s->colors[NK_COLOR_SELECT_ACTIVE]        = Nk(51, 120, 240, 70);
+    s->colors[NK_COLOR_SLIDER]               = Nk(20, 24, 32);
+    s->colors[NK_COLOR_SLIDER_CURSOR]        = Nk(51, 120, 240);
+    s->colors[NK_COLOR_SLIDER_CURSOR_HOVER]  = Nk(72, 143, 255);
+    s->colors[NK_COLOR_SLIDER_CURSOR_ACTIVE] = Nk(72, 143, 255);
+    s->colors[NK_COLOR_PROPERTY]             = Nk(22, 26, 34);
+    s->colors[NK_COLOR_EDIT]                 = Nk(18, 22, 28);
+    s->colors[NK_COLOR_EDIT_CURSOR]          = Nk(72, 143, 255);
+    s->colors[NK_COLOR_COMBO]                = Nk(26, 30, 38);
+    s->colors[NK_COLOR_SCROLLBAR]            = Nk(0, 0, 0, 0);
+    s->colors[NK_COLOR_SCROLLBAR_CURSOR]     = Nk(60, 66, 80);
+    s->colors[NK_COLOR_SCROLLBAR_CURSOR_HOVER] = Nk(80, 88, 104);
+    s->colors[NK_COLOR_SCROLLBAR_CURSOR_ACTIVE] = Nk(100, 108, 126);
+    s->colors[NK_COLOR_TAB_HEADER]           = Nk(22, 26, 34);
+}
 
 void RefreshScriptList() {
     g_script_list = FS::List("");
     g_scan_needed = false;
 }
 
-}  // namespace
-
-void ApplyTheme() {
-    ImGuiStyle& style = ImGui::GetStyle();
-    // Compact glass: translucent frames, tight spacing, rounded everything.
-    style.WindowRounding = 10.0f;
-    style.ChildRounding = 10.0f;
-    style.PopupRounding = 10.0f;
-    style.FrameRounding = 8.0f;
-    style.GrabRounding = 8.0f;
-    style.ScrollbarRounding = 8.0f;
-    style.TabRounding = 8.0f;
-    style.WindowBorderSize = 0.0f;
-    style.FrameBorderSize = 0.0f;
-    style.FramePadding = ImVec2(8, 4);
-    style.ItemSpacing = ImVec2(7, 5);
-    style.ItemInnerSpacing = ImVec2(5, 3);
-    style.WindowPadding = ImVec2(10, 10);
-    style.ScrollbarSize = 11.0f;
-    style.GrabMinSize = 8.0f;
-
-    const ImVec4 text(0.90f, 0.91f, 0.94f, 1.0f);
-    const ImVec4 dim(0.52f, 0.55f, 0.62f, 1.0f);
-    const ImVec4 accent(0.20f, 0.47f, 0.94f, 1.0f);         // #3378F0 electric blue
-    const ImVec4 accentHi(0.28f, 0.56f, 1.0f, 1.0f);
-    const ImVec4 accentLo(0.14f, 0.36f, 0.82f, 1.0f);
-    const ImVec4 glass(1.0f, 1.0f, 1.0f, 0.05f);
-    const ImVec4 glassHi(1.0f, 1.0f, 1.0f, 0.09f);
-    const ImVec4 glassHi2(1.0f, 1.0f, 1.0f, 0.13f);
-    const ImVec4 line(1.0f, 1.0f, 1.0f, 0.10f);
-
-    ImVec4* c = style.Colors;
-    c[ImGuiCol_WindowBg]          = ImVec4(0.016f, 0.024f, 0.043f, 0.97f);  // near-black navy
-    c[ImGuiCol_ChildBg]           = glass;
-    c[ImGuiCol_PopupBg]           = ImVec4(0.07f, 0.08f, 0.10f, 0.98f);
-    c[ImGuiCol_Border]            = line;
-    c[ImGuiCol_BorderShadow]      = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg]           = glass;
-    c[ImGuiCol_FrameBgHovered]    = glassHi;
-    c[ImGuiCol_FrameBgActive]     = glassHi2;
-    c[ImGuiCol_TitleBg]           = ImVec4(0.047f, 0.053f, 0.070f, 1.0f);
-    c[ImGuiCol_TitleBgActive]     = ImVec4(0.047f, 0.053f, 0.070f, 1.0f);
-    c[ImGuiCol_ScrollbarBg]       = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab]     = ImVec4(1, 1, 1, 0.14f);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1, 1, 1, 0.25f);
-    c[ImGuiCol_ScrollbarGrabActive]  = accent;
-    c[ImGuiCol_CheckMark]         = accent;
-    c[ImGuiCol_SliderGrab]        = accent;
-    c[ImGuiCol_SliderGrabActive]  = accentHi;
-    c[ImGuiCol_Button]            = glass;
-    c[ImGuiCol_ButtonHovered]     = glassHi;
-    c[ImGuiCol_ButtonActive]      = glassHi2;
-    c[ImGuiCol_Header]            = glass;
-    c[ImGuiCol_HeaderHovered]     = ImVec4(accent.x, accent.y, accent.z, 0.40f);
-    c[ImGuiCol_HeaderActive]      = ImVec4(accent.x, accent.y, accent.z, 0.55f);
-    c[ImGuiCol_Separator]         = line;
-    c[ImGuiCol_SeparatorHovered]  = accent;
-    c[ImGuiCol_SeparatorActive]   = accent;
-    c[ImGuiCol_ResizeGrip]        = line;
-    c[ImGuiCol_ResizeGripHovered] = accent;
-    c[ImGuiCol_ResizeGripActive]  = accent;
-    c[ImGuiCol_Tab]               = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TabHovered]        = glassHi;
-    c[ImGuiCol_Text]              = text;
-    c[ImGuiCol_TextDisabled]      = dim;
-    c[ImGuiCol_TextSelectedBg]    = ImVec4(accent.x, accent.y, accent.z, 0.30f);
-    c[ImGuiCol_PlotLines]         = accent;
-    c[ImGuiCol_PlotHistogram]     = accent;
-    c[ImGuiCol_TableHeaderBg]     = glassHi;
-    c[ImGuiCol_TableRowBg]        = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt]     = glass;
-    c[ImGuiCol_DragDropTarget]    = accent;
-
-    // Primary action colors — the editor Execute/Save buttons use Button
-    // colors; make them accent instead of plain glass.
-    c[ImGuiCol_Button]            = ImVec4(accent.x, accent.y, accent.z, 0.90f);
-    c[ImGuiCol_ButtonHovered]     = accentHi;
-    c[ImGuiCol_ButtonActive]      = accentLo;
-
-    // Tab active color — name changed across imgui versions.
-#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19000
-    c[ImGuiCol_TabSelected]       = accentLo;
-#else
-    c[ImGuiCol_TabActive]         = accentLo;
-#endif
-}
-
-void LoadFonts() {
-    ImGuiIO& io = ImGui::GetIO();
-    auto& cfg = Config::Get();
-
-    io.Fonts->AddFontDefault();
-
-    const char* paths[] = {
-        "C:\\Windows\\Fonts\\segoeui.ttf",
-        "C:\\Windows\\Fonts\\consola.ttf",
-    };
-    for (auto* p : paths) {
-        if (std::filesystem::exists(p)) {
-            io.Fonts->AddFontFromFileTTF(p, static_cast<float>(cfg.editor_font_size));
-            break;
-        }
-    }
-}
-
-static void RenderEditorTab() {
+void RenderEditorTab(struct nk_context* ctx) {
     auto L = Hooks::CapturedLuaState();
 
-    ImGui::TextUnformatted("File:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(220);
-    ImGui::InputText("##name", g_script_name, sizeof(g_script_name));
-
-    ImGui::SameLine();
-    if (ImGui::Button("Execute")) {
-        if (L) Environment::ExecuteString(g_editor_buffer, g_script_name);
-        else   Console::Warn("Cannot execute: no Lua state captured");
+    nk_layout_row_static(ctx, 28, 0, 3);
+    nk_label(ctx, "File:", NK_TEXT_LEFT);
+    int name_len = static_cast<int>(std::strlen(g_script_name));
+    nk_edit_string(ctx, NK_EDIT_FIELD, g_script_name, &name_len,
+                   static_cast<int>(sizeof(g_script_name) - 1), nk_filter_default);
+    if (nk_button_text(ctx, "Execute")) {
+        if (L) {
+            std::string src(g_editor_buf, static_cast<size_t>(g_editor_len));
+            Environment::ExecuteString(src, g_script_name);
+        } else {
+            Console::Warn("Cannot execute: no Lua state captured");
+        }
     }
 
-    ImGui::SameLine();
-    if (ImGui::Button("Save")) {
-        FS::Write(g_script_name, g_editor_buffer);
+    nk_layout_row_static(ctx, 28, 0, 3);
+    if (nk_button_text(ctx, "Save")) {
+        std::string src(g_editor_buf, static_cast<size_t>(g_editor_len));
+        FS::Write(g_script_name, src);
         Console::Info(std::string("Saved ") + g_script_name);
         g_scan_needed = true;
     }
+    if (nk_button_text(ctx, "Clear")) {
+        g_editor_len = 0;
+        g_editor_buf[0] = '\0';
+    }
+    if (nk_button_text(ctx, "Rescan scripts")) g_scan_needed = true;
 
-    ImGui::SameLine();
-    if (ImGui::Button("Clear")) g_editor_buffer.clear();
+    nk_separator(ctx);
+    nk_label(ctx, "Ctrl+Enter executes", NK_TEXT_LEFT);
+    nk_separator(ctx);
 
-    ImGui::Separator();
-
-    ImGui::InputTextMultiline(
-        "##script_editor",
-        &g_editor_buffer,
-        ImVec2(-1, -1),
-        ImGuiInputTextFlags_AllowTabInput
-    );
-
-    if (ImGui::IsItemFocused() &&
-        ImGui::IsKeyPressed(ImGuiKey_Enter, false) &&
-        ImGui::GetIO().KeyCtrl) {
-        if (L) Environment::ExecuteString(g_editor_buffer, g_script_name);
+    static struct nk_scroll editor_scroll = {};
+    if (nk_group_scrolled_begin(ctx, &editor_scroll, "Editor",
+                                NK_WINDOW_BORDER)) {
+        int len = g_editor_len;
+        nk_edit_string(ctx, NK_EDIT_EDITOR, g_editor_buf, &len,
+                       static_cast<int>(sizeof(g_editor_buf) - 1), nk_filter_default);
+        g_editor_len = len;
+        if (g_editor_len < static_cast<int>(sizeof(g_editor_buf)) - 1)
+            g_editor_buf[g_editor_len] = '\0';
+        nk_group_scrolled_end(ctx);
+    } else {
+        nk_group_scrolled_end(ctx);
     }
 }
 
-static void RenderScriptsTab() {
+void RenderScriptsTab(struct nk_context* ctx) {
     if (g_scan_needed) RefreshScriptList();
 
-    if (ImGui::Button("Refresh")) g_scan_needed = true;
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(180);
-    ImGui::InputText("##new_script", g_new_script_name, sizeof(g_new_script_name));
-    ImGui::SameLine();
-    if (ImGui::Button("New") && g_new_script_name[0]) {
+    nk_layout_row_static(ctx, 28, 0, 3);
+    if (nk_button_text(ctx, "Refresh")) g_scan_needed = true;
+    int nn_len = static_cast<int>(std::strlen(g_new_script_name));
+    nk_edit_string(ctx, NK_EDIT_FIELD, g_new_script_name, &nn_len,
+                   static_cast<int>(sizeof(g_new_script_name) - 1), nk_filter_default);
+    if (nk_button_text(ctx, "New") && g_new_script_name[0]) {
         std::string path = g_new_script_name;
         if (path.find(".lua") == std::string::npos) path += ".lua";
         FS::Write(path, "-- new script\n");
@@ -199,127 +141,250 @@ static void RenderScriptsTab() {
         g_new_script_name[0] = 0;
     }
 
-    ImGui::Separator();
+    nk_separator(ctx);
 
-    ImGui::BeginChild("##script_list", ImVec2(0, 0), true);
-    for (const auto& name : g_script_list) {
-        if (ImGui::Selectable(name.c_str())) {
-            auto content = FS::Read(name);
-            if (content) {
-                g_editor_buffer = *content;
-                strncpy_s(g_script_name, sizeof(g_script_name), name.c_str(), _TRUNCATE);
-            }
+    static int selected = -1;
+    nk_layout_row_dynamic(ctx, 0, 2);
+    if (nk_group_begin(ctx, "scripts", NK_WINDOW_BORDER)) {
+        nk_layout_row_dynamic(ctx, 26, 1);
+        for (int i = 0; i < static_cast<int>(g_script_list.size()); ++i) {
+            int sel = (i == selected);
+            if (nk_selectable_label(ctx, g_script_list[i].c_str(),
+                                    NK_TEXT_LEFT, &sel)) selected = i;
         }
-        if (ImGui::BeginPopupContextItem()) {
-            if (ImGui::MenuItem("Delete")) {
+        nk_group_end(ctx);
+    }
+
+    if (nk_group_begin(ctx, "actions", NK_WINDOW_BORDER)) {
+        if (selected >= 0 && selected < static_cast<int>(g_script_list.size())) {
+            const std::string& name = g_script_list[selected];
+            nk_labelf(ctx, NK_TEXT_LEFT, "Selected: %s", name.c_str());
+            nk_layout_row_static(ctx, 28, 0, 3);
+            if (nk_button_text(ctx, "Load into editor")) {
+                auto content = FS::Read(name);
+                if (content) {
+                    size_t n = content->size();
+                    if (n >= sizeof(g_editor_buf)) n = sizeof(g_editor_buf) - 1;
+                    std::memcpy(g_editor_buf, content->data(), n);
+                    g_editor_len = static_cast<int>(n);
+                    g_editor_buf[g_editor_len] = '\0';
+                    std::strncpy(g_script_name, name.c_str(),
+                                 sizeof(g_script_name) - 1);
+                    g_script_name[sizeof(g_script_name) - 1] = '\0';
+                    g_active_tab = 0;  // jump to editor
+                }
+            }
+            if (nk_button_text(ctx, "Execute")) {
+                auto content = FS::Read(name);
+                if (content && Hooks::CapturedLuaState()) {
+                    Environment::ExecuteString(*content, name.c_str());
+                } else if (content) {
+                    Console::Warn("Cannot execute: no Lua state captured");
+                }
+            }
+            if (nk_button_text(ctx, "Delete")) {
                 FS::Delete(name);
                 g_scan_needed = true;
+                selected = -1;
             }
-            ImGui::EndPopup();
+        } else {
+            nk_label(ctx, "select a script on the left", NK_TEXT_LEFT);
+        }
+        nk_group_end(ctx);
+    }
+}
+
+void RenderConsoleTab(struct nk_context* ctx) {
+    nk_layout_row_static(ctx, 28, 0, 2);
+    if (nk_button_text(ctx, "Clear")) Console::Clear();
+    if (nk_button_text(ctx, "Copy all")) {
+        // Clipboard via the Win32 API (the D3D11 backend has no clipboard).
+        std::string snap = Console::Snapshot();
+        if (!snap.empty() && OpenClipboard(nullptr)) {
+            size_t n = snap.size() + 1;
+            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n);
+            if (g) {
+                std::memcpy(GlobalLock(g), snap.c_str(), n);
+                GlobalUnlock(g);
+                SetClipboardData(CF_UNICODETEXT, g);
+            }
+            CloseClipboard();
         }
     }
-    ImGui::EndChild();
+    nk_separator(ctx);
+
+    static struct nk_scroll log_scroll = {};
+    if (nk_group_scrolled_begin(ctx, &log_scroll, "Log",
+                                NK_WINDOW_BORDER)) {
+        const std::string& log = Console::Snapshot();
+        size_t start = 0;
+        while (start <= log.size()) {
+            size_t end = log.find('\n', start);
+            std::string line = (end == std::string::npos)
+                                   ? log.substr(start)
+                                   : log.substr(start, end - start);
+            if (!line.empty()) nk_label(ctx, line.c_str(), NK_TEXT_LEFT);
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+        nk_group_scrolled_end(ctx);
+    } else {
+        nk_group_scrolled_end(ctx);
+    }
 }
 
-static void RenderConsoleTab() {
-    auto log = Console::Snapshot();
-    ImGui::BeginChild("##console", ImVec2(0, 0), true,
-                      ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::TextUnformatted(log.c_str());
-    ImGui::EndChild();
-}
-
-static void RenderSettingsTab() {
+void RenderSettingsTab(struct nk_context* ctx) {
     auto& cfg = Config::Get();
 
-    ImGui::TextUnformatted("Settings");
-    ImGui::Separator();
-    ImGui::Checkbox("Enable console logging", &cfg.enable_console);
-    ImGui::Checkbox("Auto-execute on attach", &cfg.auto_execute_on_attach);
-    ImGui::Checkbox("Editor autosave", &cfg.editor_autosave);
-    ImGui::SliderInt("Editor font", &cfg.editor_font_size, 10, 24);
-    ImGui::SliderInt("HTTP timeout (ms)", &cfg.http_timeout_ms, 1000, 60000);
+    nk_label(ctx, "Settings", NK_TEXT_LEFT);
+    nk_separator(ctx);
+    { int v = cfg.enable_console; nk_checkbox_label(ctx, "Enable console logging", &v); cfg.enable_console = v != 0; }
+    { int v = cfg.auto_execute_on_attach; nk_checkbox_label(ctx, "Auto-execute on attach", &v); cfg.auto_execute_on_attach = v != 0; }
+    { int v = cfg.editor_autosave; nk_checkbox_label(ctx, "Editor autosave", &v); cfg.editor_autosave = v != 0; }
+    nk_layout_row_dynamic(ctx, 0, 1);
+    nk_slider_int(ctx, 10, &cfg.editor_font_size, 24, 1);
+    nk_layout_row_dynamic(ctx, 0, 1);
+    nk_slider_int(ctx, 1000, &cfg.http_timeout_ms, 60000, 1000);
 
-    ImGui::Separator();
-    if (ImGui::Button("Save settings")) {
+    nk_separator(ctx);
+    nk_layout_row_static(ctx, 28, 0, 2);
+    if (nk_button_text(ctx, "Save settings")) {
         Config::Save();
         Console::Info("Config saved");
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Rescan offsets")) {
+    if (nk_button_text(ctx, "Rescan offsets")) {
         Offsets::Invalidate();
         Offsets::Scan();
         IPC::SendOffsetsReport();
         Console::Info("Offset cache invalidated and re-scanned");
     }
 
-    ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 1.0f),
-        "Workspace: %s", FS::Workspace().string().c_str());
-    ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 1.0f),
-        "Config: %APPDATA%\\ExoGen\\config.ini");
+    nk_separator(ctx);
+    nk_labelf(ctx, NK_TEXT_LEFT, "Workspace: %s",
+              FS::Workspace().string().c_str());
+    nk_label(ctx, "Config: %APPDATA%\\ExoGen\\config.ini", NK_TEXT_LEFT);
 }
 
-static void RenderAboutTab() {
-    ImGui::Text("ExoGen — Roblox Luau Executor");
-    ImGui::Text("Version 1.0.0");
-    ImGui::Separator();
+void RenderAboutTab(struct nk_context* ctx) {
+    nk_label(ctx, "ExoGen — Roblox Luau Executor", NK_TEXT_LEFT);
+    nk_label(ctx, "Version 1.0.0", NK_TEXT_LEFT);
+    nk_separator(ctx);
 
     auto L = Hooks::CapturedLuaState();
-    ImGui::TextUnformatted("Lua state:"); ImGui::SameLine();
-    if (L) ImGui::TextColored(ImVec4(0.35f, 0.75f, 0.45f, 1.0f), "0x%p", (void*)L);
-    else   ImGui::TextColored(ImVec4(0.85f, 0.55f, 0.35f, 1.0f), "not attached");
-
-    ImGui::TextUnformatted("Luau API:"); ImGui::SameLine();
-    if (Luau::IsResolved()) {
-        ImGui::TextColored(ImVec4(0.35f, 0.75f, 0.45f, 1.0f), "resolved");
-    } else {
-        ImGui::TextColored(ImVec4(0.85f, 0.55f, 0.35f, 1.0f), "unresolved");
-    }
-
-    ImGui::Separator();
-    ImGui::TextWrapped(
-        "ExoGen is an executor framework: manual-map injector, D3D11 ImGui "
-        "overlay, full UNC API surface. See README for calibration."
-    );
-}
-
-void Render() {
-    ImGui::SetNextWindowSize(ImVec2(1100, 720), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(40, 40), ImGuiCond_FirstUseEver);
-
-    if (!ImGui::Begin("ExoGen", nullptr, ImGuiWindowFlags_NoCollapse)) {
-        ImGui::End();
-        return;
-    }
-
-    auto L = Hooks::CapturedLuaState();
+    nk_label(ctx, "Lua state:", NK_TEXT_LEFT);
     if (L) {
-        ImGui::TextColored(ImVec4(0.35f, 0.75f, 0.45f, 1.0f),
-                           "attached  (Lua 0x%p)", (void*)L);
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "0x%llX",
+                      static_cast<unsigned long long>(L));
+        nk_label_colored(ctx, buf, NK_TEXT_LEFT, Nk(51, 184, 115));
     } else {
-        ImGui::TextColored(ImVec4(0.85f, 0.55f, 0.35f, 1.0f),
-                           "waiting for a Lua state...");
-    }
-    ImGui::SameLine();
-    ImGui::Text("  |  hotkey: INSERT");
-
-    ImGui::Separator();
-
-    if (ImGui::BeginTabBar("##main_tabs")) {
-        if (ImGui::BeginTabItem("Editor"))   { RenderEditorTab();   ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Scripts"))  { RenderScriptsTab();  ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Console"))  { RenderConsoleTab();  ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Settings")) { RenderSettingsTab(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("About"))    { RenderAboutTab();    ImGui::EndTabItem(); }
-        ImGui::EndTabBar();
+        nk_label_colored(ctx, "not attached", NK_TEXT_LEFT, Nk(222, 82, 71));
     }
 
-    ImGui::End();
+    nk_label(ctx, "Luau API:", NK_TEXT_LEFT);
+    if (Luau::IsResolved()) {
+        nk_label_colored(ctx, "resolved", NK_TEXT_LEFT, Nk(51, 184, 115));
+    } else {
+        nk_label_colored(ctx, "unresolved", NK_TEXT_LEFT, Nk(222, 82, 71));
+    }
+}
+
+}  // namespace
+
+bool InitOverlay(ID3D11Device* device, ID3D11DeviceContext* context,
+                 int width, int height) {
+    if (g_ctx) return true;  // already initialized
+    g_render_ctx = context;
+    g_width = width;
+    g_height = height;
+    g_ctx = nk_d3d11_init(device, width, height, 4096, 2048);
+    if (!g_ctx) {
+        Console::Error("Nuklear overlay init failed");
+        return false;
+    }
+    // Bake the default font into the D3D11 font atlas so text renders.
+    struct nk_font_atlas* atlas = nullptr;
+    nk_d3d11_font_stash_begin(&atlas);
+    nk_d3d11_font_stash_end();
+    ApplyDarkTheme();
+    Console::Info("Nuklear overlay initialized");
+    return true;
+}
+
+void ResizeOverlay(int width, int height) {
+    g_width = width;
+    g_height = height;
+    if (g_ctx) nk_d3d11_resize(g_render_ctx, width, height);
+}
+
+bool HandleEvent(void* hwnd, unsigned int msg,
+                 unsigned long long wparam, unsigned long long lparam) {
+    if (!g_ctx) return false;
+    return nk_d3d11_handle_event(static_cast<HWND>(hwnd), msg,
+                                 static_cast<WPARAM>(wparam),
+                                 static_cast<LPARAM>(lparam)) != 0;
+}
+
+void Shutdown() {
+    if (g_ctx) {
+        nk_d3d11_shutdown();
+        g_ctx = nullptr;
+    }
+    g_render_ctx = nullptr;
 }
 
 void LoadScriptToEditor(const std::string& source) {
-    g_editor_buffer = source;
+    size_t n = source.size();
+    if (n >= sizeof(g_editor_buf)) n = sizeof(g_editor_buf) - 1;
+    std::memcpy(g_editor_buf, source.data(), n);
+    g_editor_len = static_cast<int>(n);
+    g_editor_buf[g_editor_len] = '\0';
+}
+
+void Render() {
+    if (!g_ctx) return;
+
+    nk_clear(g_ctx);
+
+    struct nk_panel win;
+    if (nk_begin(g_ctx, &win, "ExoGen",
+                 nk_rect(10, 10, g_width > 20 ? g_width - 20 : 400,
+                         g_height > 20 ? g_height - 20 : 300),
+                 NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+        auto L = Hooks::CapturedLuaState();
+        if (L) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "attached  (Lua 0x%llX)",
+                          static_cast<unsigned long long>(L));
+            nk_label_colored(g_ctx, buf, NK_TEXT_LEFT, Nk(51, 184, 115));
+        } else {
+            nk_label_colored(g_ctx, "waiting for a Lua state...", NK_TEXT_LEFT,
+                             Nk(222, 82, 71));
+        }
+        nk_label(g_ctx, "  |  hotkey: INSERT", NK_TEXT_LEFT);
+
+        nk_separator(g_ctx);
+
+        // Tab bar.
+        const char* tabs_labels[] = {"Editor", "Scripts", "Console", "Settings", "About"};
+        nk_layout_row_static(g_ctx, 28, 0, 5);
+        for (int i = 0; i < 5; ++i) {
+            if (nk_button_text(g_ctx, tabs_labels[i], -1)) g_active_tab = i;
+        }
+
+        nk_separator(g_ctx);
+
+        switch (g_active_tab) {
+            case 0: RenderEditorTab(g_ctx); break;
+            case 1: RenderScriptsTab(g_ctx); break;
+            case 2: RenderConsoleTab(g_ctx); break;
+            case 3: RenderSettingsTab(g_ctx); break;
+            case 4: RenderAboutTab(g_ctx); break;
+        }
+    }
+    nk_end(g_ctx);
+
+    if (g_render_ctx) nk_d3d11_render(g_render_ctx, NK_ANTI_ALIASING_ON);
 }
 
 }  // namespace GUI

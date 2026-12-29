@@ -42,8 +42,9 @@ file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ExoGen.dir/Debug/src/injector")
 # Dependencies — vcpkg provides these via its CMake toolchain file.
 # fmt is NOT requested: spdlog's bundled copy is used (default-features off).
 # nlohmann-json is NOT requested: config uses a simple key=value format.
+# Nuklear is vendored (single-header) under src/thirdparty/nuklear — no
+# package dependency; each backend is compiled into its own TU.
 # ---------------------------------------------------------------------------
-find_package(imgui CONFIG REQUIRED)
 find_package(minhook CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 
@@ -78,7 +79,7 @@ set(EXOGEN_CORE_SOURCES
     src/unc/fs.cpp
     src/unc/http.cpp
     src/gui/gui.cpp
-    src/gui/theme.cpp
+    src/gui/nuklear_d3d11.cpp
     src/utils/memory.cpp
     src/utils/config.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/core.rc"
@@ -102,7 +103,6 @@ target_compile_definitions(ExoGenCore PRIVATE
 )
 
 target_link_libraries(ExoGenCore PRIVATE
-    imgui::imgui
     minhook::minhook
     spdlog::spdlog
     d3d11.lib
@@ -119,7 +119,7 @@ target_link_libraries(ExoGenCore PRIVATE
 # ---------------------------------------------------------------------------
 set(EXOGEN_EXE_SOURCES
     src/app/main.cpp
-    src/thirdparty/TextEdit/TextEditor.cpp
+    src/gui/nuklear_gdi.cpp
     src/injector/injector.cpp
     src/injector/process.cpp
     src/injector/syscall.cpp
@@ -139,7 +139,6 @@ set_target_properties(ExoGen PROPERTIES
 )
 target_include_directories(ExoGen PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/thirdparty/TextEdit
 )
 
 target_compile_definitions(ExoGen PRIVATE
@@ -151,14 +150,12 @@ target_compile_definitions(ExoGen PRIVATE
 )
 
 target_link_libraries(ExoGen PRIVATE
-    imgui::imgui
     spdlog::spdlog
-    d3d11.lib
-    dxgi.lib
     dwmapi.lib
     user32.lib
     psapi.lib
     shell32.lib
+    gdi32.lib
 )
 
 # Require admin.

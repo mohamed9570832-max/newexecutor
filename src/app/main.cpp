@@ -1,6 +1,7 @@
-// ExoGen.exe — modern desktop GUI (host process).
+// ExoGen.exe — desktop GUI host process.
 //
-// One dark, docked-style window with six tabs:
+// Rendered with Nuklear (immediate-mode GUI, single header) on the Win32/GDI
+// backend. The window has a tab bar with six pages:
 //   Injector — attach to Roblox and manual-map ExoGen.dll
 //   Editor   — write Luau, execute it inside the injected core over IPC
 //   Scripts  — browse the workspace scripts folder
@@ -8,9 +9,9 @@
 //   Offsets  — live calibration report from the running build
 //   Settings — config.ini editor (hotkey, timeouts, folders...)
 //
-// The DLL inside Roblox connects back over \\.\pipe\ExoGenIPC (see
-// src/ipc/). While the EXE runs it is the pipe server; the DLL mirrors its
-// console, reports offsets and executes scripts sent from this UI.
+// The DLL inside Roblox connects back over \\.\pipe\ExoGenIPC (see src/ipc/).
+// While the EXE runs it is the pipe server; the DLL mirrors its console,
+// reports offsets and executes scripts sent from this UI.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -24,15 +25,8 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 
-#include <d3d11.h>
-#include <dxgi.h>
-
-#include <imgui.h>
-#include <imgui_impl_dx11.h>
-#include <imgui_impl_win32.h>
-#include <imgui_stdlib.h>
-
-#include "TextEditor.h"  // vendored ImGuiColorTextEdit (Lua editor)
+#include "thirdparty/nuklear/nuklear.h"
+#include "thirdparty/nuklear/nuklear_gdi.h"
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/base_sink.h>
@@ -59,10 +53,6 @@
 #include <thread>
 #include <vector>
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg,
-                                                             WPARAM wParam,
-                                                             LPARAM lParam);
-
 #ifndef EXOGEN_VERSION
 #define EXOGEN_VERSION "1.0.0"
 #endif
@@ -70,43 +60,119 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 namespace fs = std::filesystem;
 
 // ---------------------------------------------------------------------------
-// D3D / ImGui plumbing
+// Nuklear / GUI state
 // ---------------------------------------------------------------------------
 
 namespace {
 
-ID3D11Device* g_pd3dDevice = nullptr;
-ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
-IDXGISwapChain* g_pSwapChain = nullptr;
-ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
+struct nk_context* g_ctx = nullptr;
+GdiFont* g_font_body = nullptr;
+GdiFont* g_font_mono = nullptr;
+GdiFont* g_font_cur = nullptr;  // active font (switched for mono panes)
 HWND g_hwnd = nullptr;
 bool g_running = true;
-ImFont* g_font_title = nullptr;
-ImFont* g_font_mono = nullptr;
 
-bool CreateDeviceD3D(HWND hWnd);
-void CleanupDeviceD3D();
-void CreateRenderTarget();
-void CleanupRenderTarget();
+// Shared app state (also touched by IPC threads).
+std::mutex g_ipc_mu;
+std::string g_core_status = "Core not attached";
+std::string g_offsets_report;
 
-// Dark titlebar only — the glass look is painted inside the window, which
-// renders identically on every machine (no DWM backdrop dependency).
-void EnableGlassWindow(HWND hwnd) {
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+std::atomic<bool> g_injecting{false};
+DWORD g_injected_pid = 0;
+bool g_admin = false;
+
+std::string g_editor;           // kept in sync for scripts-tab handoff
+std::string g_active_script = "script.lua";
+std::vector<std::string> g_scripts;
+bool g_autoscroll = true;
+bool g_auto_inject = false;
+
+// Nuklear edit buffers (must be contiguous, NUL-terminated, fixed max size).
+static char g_editor_buf[1 << 20];   // 1 MiB editor
+static int g_editor_len = 0;
+static char g_script_name_buf[256] = "script.lua";
+
+enum class Page { Injector, Editor, Scripts, Console, Offsets, Settings };
+Page g_page = Page::Injector;
+
+constexpr const wchar_t* kTargetProcess = L"RobloxPlayerBeta.exe";
+
+// Dark theme helpers.
+nk_color Nk(unsigned r, unsigned g, unsigned b, unsigned a = 255) {
+    return nk_color{static_cast<nk_byte>(r), static_cast<nk_byte>(g),
+                    static_cast<nk_byte>(b), static_cast<nk_byte>(a)};
 }
 
+void ApplyDarkTheme() {
+    struct nk_style* s = &g_ctx->style;
+    const nk_color bg        = Nk(14, 16, 22);
+    const nk_color text      = Nk(224, 227, 233);
+    const nk_color dim       = Nk(130, 135, 148);
+    const nk_color accent    = Nk(51, 120, 240);
+    const nk_color accent_hi = Nk(72, 143, 255);
+    const nk_color panel     = Nk(26, 30, 38);
+    const nk_color line      = Nk(48, 54, 66);
+
+    s->colors[NK_COLOR_TEXT]                 = text;
+    s->colors[NK_COLOR_WINDOW]               = bg;
+    s->colors[NK_COLOR_HEADER]               = Nk(22, 26, 34);
+    s->colors[NK_COLOR_BORDER]               = line;
+    s->colors[NK_COLOR_BUTTON]               = panel;
+    s->colors[NK_COLOR_BUTTON_HOVER]         = Nk(38, 44, 56);
+    s->colors[NK_COLOR_BUTTON_ACTIVE]        = Nk(48, 54, 66);
+    s->colors[NK_COLOR_TOGGLE]               = panel;
+    s->colors[NK_COLOR_TOGGLE_HOVER]         = Nk(38, 44, 56);
+    s->colors[NK_COLOR_TOGGLE_CURSOR]        = accent;
+    s->colors[NK_COLOR_SELECT]               = Nk(30, 34, 42);
+    s->colors[NK_COLOR_SELECT_ACTIVE]        = Nk(51, 120, 240, 70);
+    s->colors[NK_COLOR_SLIDER]               = Nk(20, 24, 32);
+    s->colors[NK_COLOR_SLIDER_CURSOR]        = accent;
+    s->colors[NK_COLOR_SLIDER_CURSOR_HOVER]  = accent_hi;
+    s->colors[NK_COLOR_SLIDER_CURSOR_ACTIVE] = accent_hi;
+    s->colors[NK_COLOR_PROPERTY]             = Nk(22, 26, 34);
+    s->colors[NK_COLOR_EDIT]                 = Nk(18, 22, 28);
+    s->colors[NK_COLOR_EDIT_CURSOR]          = accent_hi;
+    s->colors[NK_COLOR_COMBO]                = panel;
+    s->colors[NK_COLOR_SCROLLBAR]            = Nk(0, 0, 0, 0);
+    s->colors[NK_COLOR_SCROLLBAR_CURSOR]     = Nk(60, 66, 80);
+    s->colors[NK_COLOR_SCROLLBAR_CURSOR_HOVER]     = Nk(80, 88, 104);
+    s->colors[NK_COLOR_SCROLLBAR_CURSOR_ACTIVE]     = Nk(100, 108, 126);
+    s->colors[NK_COLOR_TAB_HEADER]           = Nk(22, 26, 34);
+
+    s->font = g_font_body ? &g_font_body->nk : nullptr;
+    s->window.spacing.x = 8.0f;
+    s->window.spacing.y = 6.0f;
+    s->window.padding.x = 10.0f;
+    s->window.padding.y = 8.0f;
+    s->window.group_padding.x = 10.0f;
+    s->window.group_padding.y = 8.0f;
+    s->window.header.padding.x = 10.0f;
+    s->window.header.padding.y = 8.0f;
+    s->window.min_size.x = 320.0f;
+    s->window.min_size.y = 200.0f;
+}
+
+// Switch the active font (used to render mono panes in Consolas).
+void UseMonoFont(bool mono) {
+    GdiFont* want = mono ? g_font_mono : g_font_body;
+    if (g_font_cur == want) return;
+    nk_gdi_set_font(want);
+    g_font_cur = want;
+}
+
+// Forward declarations (defined in the tab-rendering section below).
+void SaveActiveScript();
+void ExecuteFromHost(const std::string& source, const std::string& name);
+
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
+    // Ctrl+S saves the active script from anywhere in the Editor tab.
+    if (msg == WM_KEYDOWN && wParam == 'S' &&
+        (GetKeyState(VK_CONTROL) & (1 << 15))) {
+        if (g_page == Page::Editor) SaveActiveScript();
+        return 1;
+    }
+    if (g_ctx && nk_gdi_handle_event(hWnd, msg, wParam, lParam)) return 1;
     switch (msg) {
-        case WM_SIZE:
-            if (g_pd3dDevice && wParam != SIZE_MINIMIZED && g_pSwapChain) {
-                CleanupRenderTarget();
-                g_pSwapChain->ResizeBuffers(0, LOWORD(lParam), HIWORD(lParam),
-                                            DXGI_FORMAT_UNKNOWN, 0);
-                CreateRenderTarget();
-            }
-            return 0;
         case WM_DESTROY:
             g_running = false;
             return 0;
@@ -114,71 +180,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-bool CreateDeviceD3D(HWND hWnd) {
-    D3D_FEATURE_LEVEL feature_level;
-
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    sd.BufferCount = 2;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.OutputWindow = hWnd;
-    sd.SampleDesc.Count = 1;
-    sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
-    const D3D_FEATURE_LEVEL levels[1] = {D3D_FEATURE_LEVEL_11_0};
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
-        D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice, &feature_level,
-        &g_pd3dDeviceContext);
-    if (FAILED(hr)) {
-        // Software render fallback: the GUI must open even on machines with
-        // broken/remote-display graphics drivers.
-        char hrbuf[16];
-        snprintf(hrbuf, sizeof(hrbuf), "0x%08X", static_cast<unsigned>(hr));
-        Console::Warn(std::string("GPU device failed (hr=") + hrbuf +
-                      ") — retrying with WARP");
-        hr = D3D11CreateDeviceAndSwapChain(
-            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 1,
-            D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice,
-            &feature_level, &g_pd3dDeviceContext);
-    }
-    if (FAILED(hr) || !g_pSwapChain || !g_pd3dDevice) {
-        char hrbuf[16];
-        snprintf(hrbuf, sizeof(hrbuf), "0x%08X", static_cast<unsigned>(hr));
-        Console::Error(std::string("D3D11 init failed (hr=") + hrbuf + ")");
-        return false;
-    }
-
-    CreateRenderTarget();
-    return g_mainRenderTargetView != nullptr;
-}
-
-void CleanupDeviceD3D() {
-    CleanupRenderTarget();
-    if (g_pSwapChain) { g_pSwapChain->Release(); g_pSwapChain = nullptr; }
-    if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = nullptr; }
-    if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
-}
-
-void CreateRenderTarget() {
-    if (!g_pSwapChain) return;
-    ID3D11Texture2D* back_buffer = nullptr;
-    g_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D),
-                            reinterpret_cast<LPVOID*>(&back_buffer));
-    if (back_buffer && g_pd3dDevice) {
-        g_pd3dDevice->CreateRenderTargetView(back_buffer, nullptr,
-                                             &g_mainRenderTargetView);
-        back_buffer->Release();
-    }
-}
-
-void CleanupRenderTarget() {
-    if (g_mainRenderTargetView) {
-        g_mainRenderTargetView->Release();
-        g_mainRenderTargetView = nullptr;
-    }
+// Dark titlebar only — keeps the window looking consistent on every machine.
+void EnableGlassWindow(HWND hwnd) {
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
 // ---------------------------------------------------------------------------
@@ -231,10 +236,10 @@ fs::path ScriptsDir() {
     return dir;
 }
 
-// The injected core runs from a manual-mapped image that the Windows loader
-// does not know about, so it cannot locate the bundled profiles next to
-// ExoGen.exe. Seed them into the per-user profile dir (which the core does
-// search) without overwriting any user-dropped dump of the same name.
+// The injected core runs from a manual-mapped image the Windows loader does
+// not know about, so it cannot locate the bundled profiles next to ExoGen.exe.
+// Seed them into the per-user profile dir (which the core does search) without
+// overwriting any user-dropped dump of the same name.
 void SeedBundledOffsetProfiles() {
     wchar_t* appdata = nullptr;
     size_t len = 0;
@@ -262,29 +267,8 @@ void SeedBundledOffsetProfiles() {
 }
 
 // ---------------------------------------------------------------------------
-// App state shared with IPC threads
+// IPC handler
 // ---------------------------------------------------------------------------
-
-std::mutex g_ipc_mu;
-std::string g_core_status = "Core not attached";
-std::string g_offsets_report;
-
-std::atomic<bool> g_injecting{false};
-DWORD g_injected_pid = 0;
-DWORD g_auto_attempt_pid = 0;  // pid we already auto-tried (success or failure)
-bool g_admin = false;
-
-std::string g_editor;  // kept in sync for scripts-tab handoff
-std::string g_active_script = "script.lua";
-std::vector<std::string> g_scripts;
-bool g_autoscroll = true;
-bool g_auto_inject = false;
-
-// Lua code editor (ImGuiColorTextEdit): line numbers, syntax highlighting,
-// undo stack, bracket matching.
-TextEditor g_text_editor;
-
-constexpr const wchar_t* kTargetProcess = L"RobloxPlayerBeta.exe";
 
 void HandleIpc(const std::string& msg) {
     std::string cmd, rest;
@@ -425,272 +409,95 @@ void ExecuteFromHost(const std::string& source, const std::string& name) {
 }
 
 // ---------------------------------------------------------------------------
-// Theme — compact "glass" dark: translucent panels over soft glow blobs
+// Tab rendering
 // ---------------------------------------------------------------------------
 
-void ApplyAppTheme() {
-    ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowRounding = 0.0f;
-    s.FrameRounding = 8.0f;
-    s.GrabRounding = 8.0f;
-    s.ScrollbarRounding = 8.0f;
-    s.TabRounding = 8.0f;
-    s.PopupRounding = 10.0f;
-    s.ChildRounding = 10.0f;
-    s.FramePadding = ImVec2(9, 4);
-    s.ItemSpacing = ImVec2(8, 6);
-    s.ItemInnerSpacing = ImVec2(6, 4);
-    s.WindowPadding = ImVec2(10, 10);
-    s.WindowBorderSize = 0.0f;
-    s.FrameBorderSize = 0.0f;
-    s.ScrollbarSize = 12.0f;
-    s.GrabMinSize = 8.0f;
-    s.SeparatorTextBorderSize = 2.0f;
-
-    const ImVec4 text(0.90f, 0.91f, 0.94f, 1.0f);
-    const ImVec4 dim(0.50f, 0.53f, 0.60f, 1.0f);
-    const ImVec4 accent(0.20f, 0.47f, 0.94f, 1.0f);         // #3378F0 electric blue
-    const ImVec4 accentHi(0.28f, 0.56f, 1.0f, 1.0f);
-    const ImVec4 accentLo(0.14f, 0.36f, 0.82f, 1.0f);
-    const ImVec4 glass(1.0f, 1.0f, 1.0f, 0.045f);
-    const ImVec4 glassHi(1.0f, 1.0f, 1.0f, 0.08f);
-    const ImVec4 glassHi2(1.0f, 1.0f, 1.0f, 0.12f);
-    const ImVec4 line(1.0f, 1.0f, 1.0f, 0.10f);
-
-    ImVec4* c = s.Colors;
-    c[ImGuiCol_Text]                 = text;
-    c[ImGuiCol_TextDisabled]         = dim;
-    c[ImGuiCol_WindowBg]             = ImVec4(0.016f, 0.024f, 0.043f, 1.0f);  // #040B0B near-black navy
-    c[ImGuiCol_ChildBg]              = glass;
-    c[ImGuiCol_PopupBg]              = ImVec4(0.07f, 0.08f, 0.10f, 0.97f);
-    c[ImGuiCol_Border]               = line;
-    c[ImGuiCol_BorderShadow]         = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg]              = glass;
-    c[ImGuiCol_FrameBgHovered]       = glassHi;
-    c[ImGuiCol_FrameBgActive]        = glassHi2;
-    c[ImGuiCol_TitleBg]              = ImVec4(0.043f, 0.049f, 0.063f, 1.0f);
-    c[ImGuiCol_TitleBgActive]        = ImVec4(0.043f, 0.049f, 0.063f, 1.0f);
-    c[ImGuiCol_MenuBarBg]            = glass;
-    c[ImGuiCol_ScrollbarBg]          = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab]        = ImVec4(1, 1, 1, 0.14f);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1, 1, 1, 0.25f);
-    c[ImGuiCol_ScrollbarGrabActive]  = accent;
-    c[ImGuiCol_CheckMark]            = accent;
-    c[ImGuiCol_SliderGrab]           = accent;
-    c[ImGuiCol_SliderGrabActive]     = accentHi;
-    c[ImGuiCol_Button]               = glass;
-    c[ImGuiCol_ButtonHovered]        = glassHi;
-    c[ImGuiCol_ButtonActive]         = glassHi2;
-    c[ImGuiCol_Header]               = glass;
-    c[ImGuiCol_HeaderHovered]        = ImVec4(accent.x, accent.y, accent.z, 0.40f);
-    c[ImGuiCol_HeaderActive]         = ImVec4(accent.x, accent.y, accent.z, 0.55f);
-    c[ImGuiCol_Separator]            = line;
-    c[ImGuiCol_SeparatorHovered]     = accent;
-    c[ImGuiCol_SeparatorActive]      = accent;
-    c[ImGuiCol_ResizeGrip]           = line;
-    c[ImGuiCol_ResizeGripHovered]    = accent;
-    c[ImGuiCol_ResizeGripActive]     = accent;
-    c[ImGuiCol_Tab]                  = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TabHovered]           = glassHi;
-    c[ImGuiCol_PlotLines]            = accent;
-    c[ImGuiCol_PlotHistogram]        = accent;
-    c[ImGuiCol_TableHeaderBg]        = glassHi;
-    c[ImGuiCol_TableRowBg]           = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt]        = glass;
-    c[ImGuiCol_TextSelectedBg]       = ImVec4(accent.x, accent.y, accent.z, 0.30f);
-    c[ImGuiCol_DragDropTarget]       = accent;
-
-    // Selected tab: accent pill. The enum name differs across imgui versions.
-#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19000
-    c[ImGuiCol_TabSelected]          = accentLo;
-#else
-    c[ImGuiCol_TabActive]            = accentLo;
-#endif
+// A compact status line: label left, value right (colored).
+void StatusLine(const char* label, const std::string& value,
+                const nk_color& value_color) {
+    nk_layout_row_dynamic(g_ctx, 0, 2);
+    nk_label(g_ctx, label, NK_TEXT_LEFT);
+    nk_label_colored(g_ctx, value.c_str(), NK_TEXT_RIGHT, value_color);
 }
 
-// Soft radial glow — layered translucent circles (fake glass backdrop).
-void GlowBlob(ImDrawList* dl, const ImVec2& center, float radius,
-              const ImVec4& color, int layers) {
-    for (int i = layers; i >= 1; --i) {
-        float t = static_cast<float>(i) / static_cast<float>(layers);
-        ImVec4 cc = color;
-        cc.w = color.w * (1.0f - t * 0.85f);
-        dl->AddCircleFilled(center, radius * t,
-                            ImGui::ColorConvertFloat4ToU32(cc), 48);
-    }
-}
-
-// Accent "primary" pill button (electric blue).
-bool PrimaryButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.47f, 0.94f, 0.92f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.28f, 0.56f, 1.0f, 0.96f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.36f, 0.82f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-    bool pressed = ImGui::Button(label, size);
-    ImGui::PopStyleColor(4);
-    return pressed;
-}
-
-// ---------------------------------------------------------------------------
-// Tabs
-// ---------------------------------------------------------------------------
-
-ImVec4 TagColor(const std::string& line) {
-    if (line.rfind("[+]", 0) == 0) return ImVec4(0.20f, 0.72f, 0.45f, 1.0f);
-    if (line.rfind("[!]", 0) == 0) return ImVec4(0.90f, 0.62f, 0.16f, 1.0f);
-    if (line.rfind("[-]", 0) == 0) return ImVec4(0.87f, 0.32f, 0.28f, 1.0f);
-    return ImVec4(0.84f, 0.86f, 0.89f, 1.0f);
-}
-
-// ---------------------------------------------------------------------------
-// SaaS sidebar navigation
-// ---------------------------------------------------------------------------
-
-enum class Page { Injector, Editor, Scripts, Console, Offsets, Settings };
-Page g_page = Page::Injector;
-
-// One pill item in the left rail. Drawn manually for the modern look.
-bool RailItem(const char* label, bool active, float width) {
-    ImVec2 size(width, 36.0f);
-    ImVec2 a = ImGui::GetCursorScreenPos();
-    ImVec2 b(a.x + size.x, a.y + size.y);
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGui::InvisibleButton(label, size);
-
-    bool hovered = ImGui::IsItemHovered();
-    if (active) {
-        dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
-                                     ImVec4(0.20f, 0.47f, 0.94f, 0.30f)), 10.0f);
-        dl->AddRectFilled(ImVec2(a.x, a.y + 4), ImVec2(a.x + 3, b.y - 4),
-                          ImGui::ColorConvertFloat4ToU32(
-                              ImVec4(0.28f, 0.56f, 1.0f, 1.0f)), 2.0f);
-    } else if (hovered) {
-        dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
-                                     ImVec4(1, 1, 1, 0.07f)), 10.0f);
-    }
-
-    // Dot + label, vertically centered
-    ImU32 dot = ImGui::ColorConvertFloat4ToU32(
-        active ? ImVec4(0.28f, 0.56f, 1.0f, 1.0f)
-               : (hovered ? ImVec4(1, 1, 1, 0.9f) : ImVec4(0.50f, 0.53f, 0.60f, 0.8f)));
-    dl->AddCircleFilled(ImVec2(a.x + 20.0f, (a.y + b.y) * 0.5f), 3.5f, dot, 16);
-    ImGui::SetCursorScreenPos(ImVec2(a.x + 34.0f, a.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f));
-    ImGui::PushStyleColor(ImGuiCol_Text,
-                          active ? ImVec4(1, 1, 1, 1) : ImVec4(0.72f, 0.75f, 0.80f, 1.0f));
-    ImGui::TextUnformatted(label);
-    ImGui::PopStyleColor();
-    return ImGui::IsItemClicked();
-}
-
-void RenderRail(float width) {
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 5));
-
-    struct Item { const char* label; Page page; };
-    static const Item items[] = {
-        {"Injector", Page::Injector}, {"Editor", Page::Editor},
-        {"Scripts", Page::Scripts},  {"Console", Page::Console},
-        {"Offsets", Page::Offsets},  {"Settings", Page::Settings},
-    };
-
-    // Section label
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
-    ImGui::TextDisabled("  MAIN");
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-
-    for (const auto& it : items) {
-        if (RailItem(it.label, g_page == it.page, width)) g_page = it.page;
-    }
-
-    ImGui::PopStyleVar();
-}
-
-
-void RenderInjectorTab(float pid_poll_dt) {
+void RenderInjectorTab() {
+    // Poll for the Roblox process periodically.
     static DWORD cached_pid = 0;
-    static float since_poll = 999.0f;
-    since_poll += pid_poll_dt;
-    if (since_poll > 1.5f) {
-        since_poll = 0.0f;
+    static int poll_accum = 0;
+    poll_accum += 1;
+    if (poll_accum > 90) {  // ~1.5s at 60fps
+        poll_accum = 0;
         cached_pid = Process::FindByName(kTargetProcess);
     }
 
-    // Status cards
-    ImGui::BeginChild("cards", ImVec2(0, 92), true);
-    float w = ImGui::GetContentRegionAvail().x / 3.0f;
-
-    ImGui::BeginGroup();
-    ImGui::TextDisabled("TARGET");
-    if (cached_pid) ImGui::TextColored(ImVec4(0.20f, 0.72f, 0.45f, 1.0f), "Roblox Player");
-    else ImGui::TextColored(ImVec4(0.87f, 0.32f, 0.28f, 1.0f), "Not running");
-    ImGui::TextDisabled(cached_pid ? ("pid " + std::to_string(cached_pid)).c_str() : "start Roblox first");
-    ImGui::EndGroup();
-
-    ImGui::SameLine(w);
-    ImGui::BeginGroup();
-    ImGui::TextDisabled("DLL");
-    bool dll_ok = fs::exists(DllPath());
-    ImGui::TextColored(dll_ok ? ImVec4(0.20f, 0.72f, 0.45f, 1.0f) : ImVec4(0.87f, 0.32f, 0.28f, 1.0f),
-                       dll_ok ? "ExoGen.dll found" : "ExoGen.dll missing");
-    ImGui::TextDisabled("%s", DllPath().string().c_str());
-    ImGui::EndGroup();
-
-    ImGui::SameLine(2 * w);
-    ImGui::BeginGroup();
-    ImGui::TextDisabled("PRIVILEGES");
-    ImGui::TextColored(g_admin ? ImVec4(0.20f, 0.72f, 0.45f, 1.0f) : ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
-                       g_admin ? "Administrator" : "Not elevated");
-    ImGui::TextDisabled(g_admin ? "ready to inject" : "run as administrator");
-    ImGui::EndGroup();
-    ImGui::EndChild();
-
-    // Core connection line
     bool connected = IPC::IsConnected();
     std::string status;
     {
         std::lock_guard<std::mutex> lock(g_ipc_mu);
         status = g_core_status;
     }
-    if (connected) {
-        ImGui::TextColored(ImVec4(0.20f, 0.72f, 0.45f, 1.0f), "CONNECTED");
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", status.c_str());
-    } else {
-        ImGui::TextColored(ImVec4(0.42f, 0.46f, 0.53f, 1.0f), "OFFLINE");
-        ImGui::SameLine();
-        ImGui::TextWrapped("host pipe is open; the core connects when injected");
-    }
-    ImGui::Separator();
+
+    bool dll_ok = fs::exists(DllPath());
+
+    // Status cards
+    StatusLine("TARGET", cached_pid
+                              ? ("Roblox Player  (pid " + std::to_string(cached_pid) + ")")
+                              : "Not running",
+               cached_pid ? Nk(51, 184, 115) : Nk(222, 82, 71));
+    StatusLine("DLL", dll_ok ? "ExoGen.dll found" : "ExoGen.dll missing",
+               dll_ok ? Nk(51, 184, 115) : Nk(222, 82, 71));
+    StatusLine("PRIVILEGES", g_admin ? "Administrator — ready"
+                                      : "Not elevated — run as admin",
+               g_admin ? Nk(51, 184, 115) : Nk(232, 158, 41));
+    StatusLine("CORE", connected ? status : "OFFLINE — host pipe open",
+               connected ? Nk(51, 184, 115) : Nk(110, 118, 132));
+
+    nk_separator(g_ctx);
 
     // Action row
-    ImGui::BeginDisabled(!cached_pid || !fs::exists(DllPath()) || g_injecting.load());
-    if (PrimaryButton("Inject ExoGen.dll", ImVec2(200, 34))) {
-        StartInject(cached_pid);
+    bool can_inject = cached_pid && dll_ok && !g_injecting.load();
+    nk_layout_row_static(g_ctx, 30, 0, 3);
+    // Inject button: highlight with a custom styled button when enabled.
+    bool inject_pressed = false;
+    if (can_inject) {
+        struct nk_style_button inj = g_ctx->style.button;
+        inj.normal = nk_style_item_color(Nk(51, 120, 240));
+        inj.hover = nk_style_item_color(Nk(72, 143, 255));
+        inj.active = nk_style_item_color(Nk(40, 96, 200));
+        inj.text_background = Nk(51, 120, 240);
+        inj.text_normal = Nk(255, 255, 255);
+        inj.text_hover = Nk(255, 255, 255);
+        inj.text_active = Nk(255, 255, 255);
+        inject_pressed = nk_button_text_styled(g_ctx, &inj,
+                                               "Inject ExoGen.dll", -1);
+    } else {
+        inject_pressed = nk_button_text(g_ctx, "Inject ExoGen.dll", -1);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Checkbox("Auto-inject when Roblox starts", &g_auto_inject);
+    if (inject_pressed) StartInject(cached_pid);
+
+    { int v = g_auto_inject; nk_checkbox_label(g_ctx, "Auto-inject when Roblox starts", &v); g_auto_inject = v != 0; }
     if (g_injected_pid) {
-        ImGui::TextDisabled("injected into pid %lu", static_cast<unsigned long>(g_injected_pid));
+        nk_label(g_ctx, ("injected into pid " + std::to_string(g_injected_pid)).c_str(),
+                 NK_TEXT_LEFT);
     }
 
     // Auto-inject: fire once per Roblox process, never while a run is active.
     if (g_auto_inject && cached_pid && cached_pid != g_injected_pid &&
-        !g_injecting.load() && fs::exists(DllPath())) {
+        !g_injecting.load() && dll_ok) {
         StartInject(cached_pid);
     }
-ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.46f, 0.53f, 1.0f));
-    ImGui::TextWrapped(
-        "Injection manual-maps the core into the Roblox process (direct syscalls, "
-        "no LoadLibrary). Use the overlay hotkey inside the game, or execute "
-        "scripts from the Editor tab of this window.");
-    ImGui::PopStyleColor();
+
+    nk_separator(g_ctx);
+    nk_label(g_ctx,
+             "Injection manual-maps the core into the Roblox process (direct "
+             "syscalls, no LoadLibrary). Use the overlay hotkey inside the "
+             "game, or execute scripts from the Editor tab.",
+             NK_TEXT_LEFT);
 }
 
 void SaveActiveScript() {
-    std::string src = g_text_editor.GetText();
-    if (WriteScriptFile(g_active_script, src)) {
+    g_editor.assign(g_editor_buf, static_cast<size_t>(g_editor_len));
+    if (WriteScriptFile(g_active_script, g_editor)) {
         Console::Info("Saved scripts/" + g_active_script);
         RefreshScripts();
     } else {
@@ -699,226 +506,255 @@ void SaveActiveScript() {
 }
 
 void RenderEditorTab() {
-    // Toolbar
-    if (PrimaryButton("Execute", ImVec2(104, 30))) {
-        std::string src = g_text_editor.GetText();
-        if (!src.empty()) ExecuteFromHost(src, g_active_script);
+    // Ctrl+Enter executes the current buffer.
+    if (nk_input_is_key_pressed(g_ctx, NK_KEY_ENTER) &&
+        (GetKeyState(VK_CONTROL) & (1 << 15))) {
+        g_editor.assign(g_editor_buf, static_cast<size_t>(g_editor_len));
+        if (g_editor_len > 0) ExecuteFromHost(g_editor, g_active_script);
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Save", ImVec2(84, 30))) SaveActiveScript();
-    ImGui::SameLine();
-    if (ImGui::Button("New", ImVec2(70, 30))) {
-        g_text_editor.SetText("-- new script\n");
+
+    nk_layout_row_static(g_ctx, 30, 0, 5);
+    if (nk_button_text(g_ctx, "Execute", -1)) {
+        g_editor.assign(g_editor_buf, static_cast<size_t>(g_editor_len));
+        if (g_editor_len > 0) ExecuteFromHost(g_editor, g_active_script);
+    }
+    if (nk_button_text(g_ctx, "Save", -1)) SaveActiveScript();
+    if (nk_button_text(g_ctx, "New", -1)) {
+        std::snprintf(g_editor_buf, sizeof(g_editor_buf), "-- new script\n");
+        g_editor_len = static_cast<int>(std::strlen("-- new script\n"));
+        g_editor = "-- new script\n";
         g_active_script = "script.lua";
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(240.0f);
-    ImGui::InputText("##scriptname", &g_active_script);
-    ImGui::SameLine();
-    if (g_text_editor.IsTextChanged()) {
-        ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f), "unsaved changes");
-    } else {
-        ImGui::TextDisabled("saved");
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("Ctrl+S save  |  Ctrl+Enter execute  |  %s",
-                        ScriptsDir().string().c_str());
+    if (nk_button_text(g_ctx, "Rescan", -1)) RefreshScripts();
 
-    ImGui::Spacing();
-    if (g_font_mono) ImGui::PushFont(g_font_mono);
-    g_text_editor.Render("##source", ImVec2(-1, 0));
-    if (g_font_mono) ImGui::PopFont();
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
-        if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_Enter)) {
-            std::string src = g_text_editor.GetText();
-            if (!src.empty()) ExecuteFromHost(src, g_active_script);
-        }
-        if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_S)) {
-            SaveActiveScript();
-        }
+    // Script name field (grows to fill remaining row space).
+    nk_layout_row_dynamic(g_ctx, 30, 1);
+    int name_len = static_cast<int>(std::strlen(g_script_name_buf));
+    nk_edit_string(g_ctx, NK_EDIT_FIELD, g_script_name_buf, &name_len,
+                   static_cast<int>(sizeof(g_script_name_buf) - 1), nk_filter_default);
+    g_active_script = g_script_name_buf;
+
+    nk_separator(g_ctx);
+    nk_label(g_ctx, "Ctrl+Enter executes   |   Ctrl+S saves", NK_TEXT_LEFT);
+    nk_separator(g_ctx);
+
+    // Multiline editor in a scrolling group.
+    UseMonoFont(true);
+    static struct nk_scroll editor_scroll = {};
+    if (nk_group_scrolled_begin(g_ctx, &editor_scroll, "Editor",
+                                NK_WINDOW_BORDER)) {
+        int len = g_editor_len;
+        nk_edit_string(g_ctx, NK_EDIT_EDITOR, g_editor_buf, &len,
+                       static_cast<int>(sizeof(g_editor_buf) - 1), nk_filter_default);
+        g_editor_len = len;
+        if (g_editor_len < static_cast<int>(sizeof(g_editor_buf)) - 1)
+            g_editor_buf[g_editor_len] = '\0';
+        nk_group_scrolled_end(g_ctx);
+    } else {
+        nk_group_scrolled_end(g_ctx);
     }
+    UseMonoFont(false);
 }
 
 void RenderScriptsTab() {
-    float left_w = 286.0f;
-    ImGui::BeginChild("scriptlist", ImVec2(left_w, 0), true);
-    ImGui::TextDisabled("scripts/");
-    ImGui::Separator();
     static int selected = -1;
-    if (ImGui::BeginListBox("##scripts", ImVec2(-1, -1))) {
-        for (int i = 0; i < static_cast<int>(g_scripts.size()); ++i) {
-            const bool is_sel = (i == selected);
-            if (ImGui::Selectable(g_scripts[i].c_str(), is_sel)) selected = i;
-            if (is_sel) ImGui::SetItemDefaultFocus();
-        }
-        ImGui::EndListBox();
-    }
-    ImGui::EndChild();
 
-    ImGui::SameLine();
-    ImGui::BeginGroup();
-    if (ImGui::Button("Refresh")) RefreshScripts();
-    ImGui::SameLine();
-    if (ImGui::Button("Open folder")) {
+    nk_layout_row_static(g_ctx, 30, 0, 3);
+    if (nk_button_text(g_ctx, "Refresh", -1)) RefreshScripts();
+    if (nk_button_text(g_ctx, "Open folder", -1)) {
         ShellExecuteW(nullptr, L"open", ScriptsDir().c_str(), nullptr, nullptr,
                       SW_SHOWNORMAL);
     }
-    ImGui::Spacing();
 
-    if (selected >= 0 && selected < static_cast<int>(g_scripts.size())) {
-        const std::string& name = g_scripts[selected];
-        ImGui::Text("Selected: %s", name.c_str());
-        if (ImGui::Button("Load into editor")) {
-            auto content = ReadScriptFile(name);
-            if (content) {
-                g_text_editor.SetText(*content);
-                g_active_script = name;
-                Console::Info("Loaded scripts/" + name);
-            } else {
-                Console::Error("Could not read scripts/" + name);
-            }
+    nk_separator(g_ctx);
+
+    // Left: script list. Right: actions + new-script.
+    nk_layout_row_dynamic(g_ctx, 0, 2);
+
+    // Script list
+    if (nk_group_begin(g_ctx, "scripts", NK_WINDOW_BORDER)) {
+        nk_layout_row_dynamic(g_ctx, 26, 1);
+        for (int i = 0; i < static_cast<int>(g_scripts.size()); ++i) {
+            int sel = (i == selected);
+            if (nk_selectable_label(g_ctx, g_scripts[i].c_str(),
+                                    NK_TEXT_LEFT, &sel)) selected = i;
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Execute")) {
-            auto content = ReadScriptFile(name);
-            if (content) ExecuteFromHost(*content, name);
-        }
-        ImGui::Spacing();
-        if (ImGui::SmallButton("Delete")) {
-            std::error_code ec;
-            fs::remove(ScriptsDir() / name, ec);
-            if (!ec) {
-                Console::Info("Deleted scripts/" + name);
-                RefreshScripts();
-                selected = -1;
-            }
-        }
-    } else {
-        ImGui::TextDisabled("select a script on the left");
+        nk_group_end(g_ctx);
     }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    static char new_name[128] = "";
-    ImGui::InputText("##newscript", new_name, sizeof(new_name));
-    ImGui::SameLine();
-    if (ImGui::Button("Create")) {
-        std::string n = new_name;
-        if (n.empty()) {
-            ImGui::TextColored(ImVec4(0.87f, 0.32f, 0.28f, 1.0f), "enter a name");
+    // Actions
+    if (nk_group_begin(g_ctx, "actions", NK_WINDOW_BORDER)) {
+        if (selected >= 0 && selected < static_cast<int>(g_scripts.size())) {
+            const std::string& name = g_scripts[selected];
+            nk_labelf(g_ctx, NK_TEXT_LEFT, "Selected: %s", name.c_str());
+            nk_layout_row_static(g_ctx, 30, 0, 3);
+            if (nk_button_text(g_ctx, "Load into editor", -1)) {
+                auto content = ReadScriptFile(name);
+                if (content) {
+                    size_t n = content->size();
+                    if (n >= sizeof(g_editor_buf)) n = sizeof(g_editor_buf) - 1;
+                    std::memcpy(g_editor_buf, content->data(), n);
+                    g_editor_len = static_cast<int>(n);
+                    g_editor_buf[g_editor_len] = '\0';
+                    g_editor = *content;
+                    g_active_script = name;
+                    Console::Info("Loaded scripts/" + name);
+                    g_page = Page::Editor;
+                } else {
+                    Console::Error("Could not read scripts/" + name);
+                }
+            }
+            if (nk_button_text(g_ctx, "Execute", -1)) {
+                auto content = ReadScriptFile(name);
+                if (content) ExecuteFromHost(*content, name);
+            }
+            if (nk_button_text(g_ctx, "Delete", -1)) {
+                std::error_code ec;
+                fs::remove(ScriptsDir() / name, ec);
+                if (!ec) {
+                    Console::Info("Deleted scripts/" + name);
+                    RefreshScripts();
+                    selected = -1;
+                }
+            }
         } else {
-            if (n.find(".lua") == std::string::npos) n += ".lua";
-            if (WriteScriptFile(n, "-- new script\n")) {
-                Console::Info("Created scripts/" + n);
-                RefreshScripts();
-                g_text_editor.SetText("-- new script\n");
-                g_active_script = n;
-                new_name[0] = '\0';
+            nk_label(g_ctx, "select a script on the left", NK_TEXT_LEFT);
+        }
+
+        nk_separator(g_ctx);
+        static char new_name[128] = "";
+        nk_label(g_ctx, "New script name:", NK_TEXT_LEFT);
+        nk_layout_row_dynamic(g_ctx, 30, 1);
+        int nn_len = static_cast<int>(std::strlen(new_name));
+        nk_edit_string(g_ctx, NK_EDIT_FIELD, new_name, &nn_len,
+                       static_cast<int>(sizeof(new_name) - 1), nk_filter_default);
+        nk_layout_row_static(g_ctx, 30, 0, 1);
+        if (nk_button_text(g_ctx, "Create", -1)) {
+            std::string n = new_name;
+            if (n.empty()) {
+                Console::Warn("enter a name");
+            } else {
+                if (n.find(".lua") == std::string::npos) n += ".lua";
+                if (WriteScriptFile(n, "-- new script\n")) {
+                    Console::Info("Created scripts/" + n);
+                    RefreshScripts();
+                    std::snprintf(g_editor_buf, sizeof(g_editor_buf), "-- new script\n");
+                    g_editor_len = static_cast<int>(std::strlen("-- new script\n"));
+                    g_editor = "-- new script\n";
+                    g_active_script = n;
+                    new_name[0] = '\0';
+                }
             }
         }
+        nk_label(g_ctx, ScriptsDir().string().c_str(), NK_TEXT_LEFT);
     }
-    ImGui::EndGroup();
+    nk_group_end(g_ctx);
 }
 
 void RenderConsoleTab() {
-    if (ImGui::Button("Clear")) Console::Clear();
-    ImGui::SameLine();
-    if (ImGui::Button("Copy all")) ImGui::SetClipboardText(Console::Snapshot().c_str());
-    ImGui::SameLine();
-    ImGui::Checkbox("Auto-scroll", &g_autoscroll);
-
-    ImGui::BeginChild("log", ImVec2(0, 0), true);
-    if (g_font_mono) ImGui::PushFont(g_font_mono);
-    std::string snap = Console::Snapshot();
-    // Colorize per line.
-    size_t start = 0;
-    while (start < snap.size()) {
-        size_t nl = snap.find('\n', start);
-        std::string line = snap.substr(start, (nl == std::string::npos ? snap.size() : nl) - start);
-        ImGui::TextColored(TagColor(line), "%s", line.c_str());
-        if (nl == std::string::npos) break;
-        start = nl + 1;
+    nk_layout_row_static(g_ctx, 30, 0, 3);
+    if (nk_button_text(g_ctx, "Clear", -1)) Console::Clear();
+    if (nk_button_text(g_ctx, "Copy all", -1)) {
+        // Clipboard via the Win32 API (the GDI backend has no clipboard).
+        std::string snap = Console::Snapshot();
+        if (!snap.empty() && OpenClipboard(g_hwnd)) {
+            size_t n = snap.size() + 1;
+            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n);
+            if (g) {
+                std::memcpy(GlobalLock(g), snap.c_str(), n);
+                GlobalUnlock(g);
+                SetClipboardData(CF_UNICODETEXT, g);
+            }
+            CloseClipboard();
+        }
     }
-    if (g_autoscroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4)
-        ImGui::SetScrollHereY(1.0f);
-    if (g_font_mono) ImGui::PopFont();
-    ImGui::EndChild();
+    { int v = g_autoscroll; nk_checkbox_label(g_ctx, "Auto-scroll", &v); g_autoscroll = v != 0; }
+
+    nk_separator(g_ctx);
+
+    static struct nk_scroll log_scroll = {};
+    UseMonoFont(true);
+    if (nk_group_scrolled_begin(g_ctx, &log_scroll, "Log",
+                                NK_WINDOW_BORDER)) {
+        std::string snap = Console::Snapshot();
+        // Tag colors for log lines.
+        size_t start = 0;
+        while (start <= snap.size()) {
+            size_t nl = snap.find('\n', start);
+            std::string line = (nl == std::string::npos)
+                                   ? snap.substr(start)
+                                   : snap.substr(start, nl - start);
+            nk_color col = Nk(214, 219, 227);
+            if (line.rfind("[-]", 0) == 0) col = Nk(222, 82, 71);
+            else if (line.rfind("[!]", 0) == 0) col = Nk(232, 158, 41);
+            else if (line.rfind("[+]", 0) == 0) col = Nk(51, 184, 115);
+            if (!line.empty()) nk_label_colored(g_ctx, line.c_str(), NK_TEXT_LEFT, col);
+            if (nl == std::string::npos) break;
+            start = nl + 1;
+        }
+        nk_group_scrolled_end(g_ctx);
+    } else {
+        nk_group_scrolled_end(g_ctx);
+    }
+    UseMonoFont(false);
 }
 
 void RenderOffsetsTab() {
-    // ---- Offset profiles on disk (works with or without injection) ----
-    // Shows every bundled + user dump and marks the one that matches the
-    // running build. New dumps dropped into %APPDATA%\ExoGen\offsets_profiles
-    // are picked up by "Rescan" without restarting anything.
     OffsetProfiles::LoadProfiles();  // idempotent
     auto profiles = OffsetProfiles::ListProfiles();
     std::string running = OffsetProfiles::RunningVersionHash();
 
     if (profiles.empty()) {
-        ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
-                           "No offset profiles found on disk");
-        ImGui::TextWrapped("Drop an rbxoffsets dump (version-*.txt) into "
-                           "%%APPDATA%%\\ExoGen\\offsets_profiles and press "
-                           "Rescan — no rebuild needed.");
+        nk_label_colored(g_ctx, "No offset profiles found on disk", NK_TEXT_LEFT,
+                         Nk(232, 158, 41));
+        nk_label(g_ctx,
+                 "Drop an rbxoffsets dump (version-*.txt) into %APPDATA%\\ExoGen\\"
+                 "offsets_profiles and press Rescan — no rebuild needed.",
+                 NK_TEXT_LEFT);
     } else {
-        float rows = static_cast<float>(std::min<size_t>(profiles.size(), 6));
-        ImGui::BeginChild("profiles",
-                          ImVec2(0, rows * ImGui::GetTextLineHeightWithSpacing() + 16.0f),
-                          true);
+        nk_layout_row_static(g_ctx, 24, 0, 1);
         for (const auto& p : profiles) {
             if (p.active) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.20f, 0.47f, 0.94f, 1.0f));
-                ImGui::TextUnformatted("\xE2\x97\x8F");  // U+25CF — in our glyph range
-                ImGui::PopStyleColor();
+                nk_label_colored(g_ctx, "● active", NK_TEXT_LEFT, Nk(51, 120, 240));
             } else {
-                ImGui::TextDisabled("\xE2\x97\x8B");  // U+25CB — in our glyph range
+                nk_label_colored(g_ctx, "○", NK_TEXT_LEFT, Nk(130, 135, 148));
             }
-            ImGui::SameLine();
-            ImGui::TextUnformatted(p.version.c_str());
-            ImGui::SameLine(0, 14);
-            ImGui::TextDisabled("%zu offsets", p.entries);
-            ImGui::SameLine(0, 14);
-            if (p.bundled) ImGui::TextDisabled("bundled");
-            else {
-                ImGui::TextColored(ImVec4(0.20f, 0.72f, 0.45f, 1.0f), "user");
-            }
+            nk_labelf(g_ctx, NK_TEXT_LEFT, " %s  (%zu offsets, %s)",
+                      p.version.c_str(), p.entries,
+                      p.bundled ? "bundled" : "user");
             if (p.active) {
-                ImGui::SameLine(0, 14);
-                ImGui::TextColored(ImVec4(0.20f, 0.47f, 0.94f, 1.0f), "ACTIVE");
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", p.source.c_str());
+                nk_label_colored(g_ctx, "ACTIVE", NK_TEXT_LEFT, Nk(51, 120, 240));
             }
         }
-        ImGui::EndChild();
-        if (ImGui::Button("Rescan")) {
+        nk_layout_row_static(g_ctx, 30, 0, 2);
+        if (nk_button_text(g_ctx, "Rescan", -1)) {
             OffsetProfiles::Invalidate();
             OffsetProfiles::LoadProfiles();
         }
-        ImGui::SameLine();
         if (!running.empty())
-            ImGui::TextDisabled("running build: %s", running.c_str());
+            nk_labelf(g_ctx, NK_TEXT_LEFT, "running build: %s", running.c_str());
         else
-            ImGui::TextDisabled("running build: unknown (inject first)");
+            nk_label(g_ctx, "running build: unknown (inject first)", NK_TEXT_LEFT);
     }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+    nk_separator(g_ctx);
 
-    // ---- Live calibration report from the injected core ----
+    // Live calibration report from the injected core.
     bool connected = IPC::IsConnected();
     if (!connected) {
-        ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
-                           "Core not attached — inject ExoGen.dll first");
-        ImGui::TextWrapped("The offsets report is produced by the core after it "
-                           "pattern-scans the running Roblox build. It shows "
-                           "every entry as FOUND (RVA) or UNKNOWN (needs a new "
-                           "pattern; see docs/OFFSETS.md for the recipe).");
+        nk_label_colored(g_ctx, "Core not attached — inject ExoGen.dll first",
+                         NK_TEXT_LEFT, Nk(232, 158, 41));
+        nk_label(g_ctx,
+                 "The offsets report is produced by the core after it "
+                 "pattern-scans the running Roblox build. It shows every "
+                 "entry as FOUND (RVA) or UNKNOWN (needs a new pattern; see "
+                 "docs/OFFSETS.md for the recipe).",
+                 NK_TEXT_LEFT);
         return;
     }
 
-    if (ImGui::Button("Request fresh report")) {
+    nk_layout_row_static(g_ctx, 30, 0, 1);
+    if (nk_button_text(g_ctx, "Request fresh report", -1)) {
         IPC::SendToDll(IPC::Msg::kReqOffsets);
     }
 
@@ -928,75 +764,131 @@ void RenderOffsetsTab() {
         report = g_offsets_report;
     }
     if (report.empty()) {
-        ImGui::TextDisabled("waiting for the core report...");
+        nk_label(g_ctx, "waiting for the core report...", NK_TEXT_LEFT);
         return;
     }
 
-    ImGui::BeginChild("offsets", ImVec2(0, 0), true);
-    size_t start = 0;
-    while (start < report.size()) {
-        size_t nl = report.find('\n', start);
-        std::string line = report.substr(start, (nl == std::string::npos ? report.size() : nl) - start);
-        if (line.find("UNKNOWN") != std::string::npos)
-            ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f), "%s", line.c_str());
-        else if (line.rfind("FOUND", 0) == 0)
-            ImGui::TextColored(ImVec4(0.20f, 0.72f, 0.45f, 1.0f), "%s", line.c_str());
-        else
-            ImGui::TextColored(ImVec4(0.42f, 0.46f, 0.53f, 1.0f), "%s", line.c_str());
-        if (nl == std::string::npos) break;
-        start = nl + 1;
+    UseMonoFont(true);
+    static struct nk_scroll off_scroll = {};
+    if (nk_group_scrolled_begin(g_ctx, &off_scroll, "Offsets",
+                                NK_WINDOW_BORDER)) {
+        size_t start = 0;
+        while (start <= report.size()) {
+            size_t nl = report.find('\n', start);
+            std::string line = (nl == std::string::npos)
+                                   ? report.substr(start)
+                                   : report.substr(start, nl - start);
+            nk_color col = Nk(110, 118, 132);
+            if (line.find("UNKNOWN") != std::string::npos) col = Nk(232, 158, 41);
+            else if (line.rfind("FOUND", 0) == 0) col = Nk(51, 184, 115);
+            if (!line.empty()) nk_label_colored(g_ctx, line.c_str(), NK_TEXT_LEFT, col);
+            if (nl == std::string::npos) break;
+            start = nl + 1;
+        }
+        nk_group_scrolled_end(g_ctx);
+    } else {
+        nk_group_scrolled_end(g_ctx);
     }
-    ImGui::EndChild();
+    UseMonoFont(false);
 }
 
 void RenderSettingsTab() {
     auto& cfg = Config::Get();
 
-    if (ImGui::CollapsingHeader("Overlay", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::SetNextItemWidth(120);
-        ImGui::InputInt("Overlay hotkey (virtual-key code)", &cfg.overlay_hotkey);
-        ImGui::SameLine();
-        ImGui::TextDisabled("(INSERT=45 HOME=36 END=35 PGUP=33 PGDN=34 F5=116)");
-        static const int kHotkeys[] = {45, 36, 35, 33, 34, 116, 117, 118};
-        static const char* kNames[]  = {"INSERT", "HOME", "END", "PGUP", "PGDN", "F5", "F6", "F7"};
-        for (int i = 0; i < 8; ++i) {
-            if (i) ImGui::SameLine();
-            if (ImGui::SmallButton(kNames[i])) cfg.overlay_hotkey = kHotkeys[i];
-        }
-        ImGui::SliderInt("Editor font size", &cfg.editor_font_size, 10, 24);
+    nk_label(g_ctx, "Overlay", NK_TEXT_LEFT);
+    nk_separator(g_ctx);
+    nk_labelf(g_ctx, NK_TEXT_LEFT, "Overlay hotkey (virtual-key code): %d",
+              cfg.overlay_hotkey);
+    nk_label(g_ctx, "(INSERT=45 HOME=36 END=35 PGUP=33 PGDN=34 F5=116 F6=117 F7=118)",
+             NK_TEXT_LEFT);
+    static const int kHotkeys[] = {45, 36, 35, 33, 34, 116, 117, 118};
+    static const char* kNames[]  = {"INSERT", "HOME", "END", "PGUP", "PGDN", "F5", "F6", "F7"};
+    nk_layout_row_static(g_ctx, 26, 0, 8);
+    for (int i = 0; i < 8; ++i) {
+        if (nk_button_text(g_ctx, kNames[i], -1)) cfg.overlay_hotkey = kHotkeys[i];
     }
-    if (ImGui::CollapsingHeader("Behavior", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::Checkbox("Auto-execute on attach (core)", &cfg.auto_execute_on_attach);
-        ImGui::Checkbox("Editor autosave", &cfg.editor_autosave);
-        ImGui::Checkbox("Core console window", &cfg.enable_console);
-        ImGui::SliderInt("HTTP timeout (ms)", &cfg.http_timeout_ms, 1000, 60000);
-        ImGui::InputText("Scripts folder (inside workspace)", &cfg.scripts_folder);
-    }
-    if (ImGui::CollapsingHeader("Appearance")) {
-        ImGui::BeginDisabled();
-        char theme_buf[32];
-        snprintf(theme_buf, sizeof(theme_buf), "%s", cfg.theme.c_str());
-        ImGui::InputText("Theme", theme_buf, sizeof(theme_buf));
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("dark is the only theme in this release");
+    nk_layout_row_dynamic(g_ctx, 0, 1);
+    nk_slider_int(g_ctx, 10, &cfg.editor_font_size, 24, 1);
+
+    nk_label(g_ctx, "Behavior", NK_TEXT_LEFT);
+    nk_separator(g_ctx);
+    { int v = cfg.auto_execute_on_attach; nk_checkbox_label(g_ctx, "Auto-execute on attach (core)", &v); cfg.auto_execute_on_attach = v != 0; }
+    { int v = cfg.editor_autosave; nk_checkbox_label(g_ctx, "Editor autosave", &v); cfg.editor_autosave = v != 0; }
+    { int v = cfg.enable_console; nk_checkbox_label(g_ctx, "Core console window", &v); cfg.enable_console = v != 0; }
+    nk_layout_row_dynamic(g_ctx, 0, 1);
+    nk_slider_int(g_ctx, 1000, &cfg.http_timeout_ms, 60000, 1000);
+    nk_label(g_ctx, "Scripts folder (inside workspace):", NK_TEXT_LEFT);
+    nk_layout_row_dynamic(g_ctx, 30, 1);
+    {
+        static char folder_buf[256];
+        std::snprintf(folder_buf, sizeof(folder_buf), "%s", cfg.scripts_folder.c_str());
+        int len = static_cast<int>(std::strlen(folder_buf));
+        nk_edit_string(g_ctx, NK_EDIT_FIELD, folder_buf, &len,
+                       static_cast<int>(sizeof(folder_buf) - 1), nk_filter_default);
+        cfg.scripts_folder = folder_buf;
     }
 
-    ImGui::Spacing();
-    if (PrimaryButton("Save settings", ImVec2(150, 30))) {
+    nk_label(g_ctx, "Appearance", NK_TEXT_LEFT);
+    nk_separator(g_ctx);
+    nk_label(g_ctx, "Theme: dark (only theme in this release)", NK_TEXT_LEFT);
+
+    nk_separator(g_ctx);
+    nk_layout_row_static(g_ctx, 30, 0, 2);
+    if (nk_button_text(g_ctx, "Save settings", -1)) {
         Config::Save();
         Console::Info("Settings saved to %APPDATA%\\ExoGen\\config.ini");
         Console::Info("Hotkey/folder changes apply on the next injection");
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Open workspace folder", ImVec2(190, 30))) {
+    if (nk_button_text(g_ctx, "Open workspace folder", -1)) {
         ShellExecuteW(nullptr, L"open", WorkspaceDir().c_str(), nullptr, nullptr,
                       SW_SHOWNORMAL);
     }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::TextDisabled("ExoGen v" EXOGEN_VERSION " — Roblox Luau executor "
-                        "(educational project; use responsibly)");
+    nk_separator(g_ctx);
+    nk_labelf(g_ctx, NK_TEXT_LEFT, "ExoGen v%s — Roblox Luau executor (educational)",
+              EXOGEN_VERSION);
+}
+
+void RenderMainWindow(int width, int height) {
+    // Full-screen frameless window.
+    struct nk_panel win;
+    nk_clear(g_ctx);
+    if (nk_begin(g_ctx, &win, "ExoGen",
+                 nk_rect(0, 0, static_cast<float>(width), static_cast<float>(height)),
+                 NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+        // Header: brand + version + connection status.
+        bool connected = IPC::IsConnected();
+        nk_layout_row_static(g_ctx, 26, 0, 3);
+        nk_label_colored(g_ctx, "ExoGen", NK_TEXT_LEFT, Nk(51, 120, 240));
+        nk_labelf(g_ctx, NK_TEXT_LEFT, "v%s", EXOGEN_VERSION);
+        nk_label_colored(g_ctx, connected ? "CORE ATTACHED" : "CORE OFFLINE",
+                         NK_TEXT_RIGHT,
+                         connected ? Nk(51, 184, 115) : Nk(110, 118, 132));
+
+        nk_separator(g_ctx);
+
+        // Tab bar.
+        const char* tabs[] = {"Injector", "Editor", "Scripts", "Console",
+                              "Offsets", "Settings"};
+        nk_layout_row_static(g_ctx, 30, 0, 6);
+        for (int i = 0; i < 6; ++i) {
+            if (nk_button_text(g_ctx, tabs[i], -1)) g_page = static_cast<Page>(i);
+        }
+
+        nk_separator(g_ctx);
+
+        // Content area (scrollable).
+        nk_layout_row_dynamic(g_ctx, 0, 1);
+        switch (g_page) {
+            case Page::Injector: RenderInjectorTab(); break;
+            case Page::Editor:   RenderEditorTab();   break;
+            case Page::Scripts:  RenderScriptsTab();  break;
+            case Page::Console:  RenderConsoleTab();  break;
+            case Page::Offsets:  RenderOffsetsTab();  break;
+            case Page::Settings: RenderSettingsTab(); break;
+        }
+    }
+    nk_end(g_ctx);
 }
 
 }  // namespace
@@ -1033,7 +925,8 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {
 }
 
 template <typename Mutex>
-class ConsoleSpdlogSink : public spdlog::sinks::base_sink<Mutex> {protected:
+class ConsoleSpdlogSink : public spdlog::sinks::base_sink<Mutex> {
+protected:
     void sink_it_(const spdlog::details::log_msg& msg) override {
         std::string text(msg.payload.data(), msg.payload.size());
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
@@ -1104,59 +997,59 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     EnableGlassWindow(g_hwnd);  // dark titlebar
 
-    if (!CreateDeviceD3D(g_hwnd)) {
-        CleanupDeviceD3D();
-        UnregisterClassW(wc.lpszClassName, wc.hInstance);
-        MessageBoxW(nullptr,
-                    L"Direct3D 11 initialization failed.\n"
-                    L"Update your graphics driver, or check the log at\n"
-                    L"%APPDATA%\\ExoGen\\log.txt for details.",
+    // Nuklear initialization on the window's device context.
+    HDC dc = GetDC(g_hwnd);
+    if (!dc) {
+        MessageBoxW(nullptr, L"Failed to acquire the window device context.",
                     L"ExoGen", MB_OK | MB_ICONERROR);
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
         return 1;
+    }
+
+    RECT client = {};
+    GetClientRect(g_hwnd, &client);
+    unsigned win_w_u = static_cast<unsigned>(client.right - client.left);
+    unsigned win_h_u = static_cast<unsigned>(client.bottom - client.top);
+    if (win_w_u == 0 || win_h_u == 0) { win_w_u = win_w; win_h_u = win_h; }
+
+    // Fonts: Segoe UI for body, Consolas for mono panes.
+    g_font_body = nk_gdifont_create("Segoe UI", 15);
+    g_font_mono = nk_gdifont_create("Consolas", 14);
+    if (!g_font_body) g_font_body = nk_gdifont_create("Arial", 15);
+    if (!g_font_mono) g_font_mono = g_font_body;
+    g_font_cur = nullptr;
+
+    g_ctx = nk_gdi_init(g_font_body, dc, win_w_u, win_h_u);
+    if (!g_ctx) {
+        MessageBoxW(nullptr,
+                    L"Nuklear GUI initialization failed.\n"
+                    L"Check the log at %APPDATA%\\ExoGen\\log.txt for details.",
+                    L"ExoGen", MB_OK | MB_ICONERROR);
+        if (g_font_body) nk_gdifont_del(g_font_body);
+        if (g_font_mono && g_font_mono != g_font_body) nk_gdifont_del(g_font_mono);
+        ReleaseDC(g_hwnd, dc);
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        return 1;
+    }
+    ApplyDarkTheme();
+
+    // Starter script.
+    {
+        static const char k_starter[] =
+            "-- ExoGen — Luau script editor\n"
+            "-- Execute: button or Ctrl+Enter   Save: button or Ctrl+S\n"
+            "-- Scripts live in %APPDATA%\\ExoGen\\workspace\\scripts\n\n"
+            "print(\"hello from ExoGen!\")\n";
+        size_t n = sizeof(k_starter) - 1;
+        if (n >= sizeof(g_editor_buf)) n = sizeof(g_editor_buf) - 1;
+        std::memcpy(g_editor_buf, k_starter, n);
+        g_editor_len = static_cast<int>(n);
+        g_editor_buf[g_editor_len] = '\0';
+        g_editor = k_starter;
     }
 
     ShowWindow(g_hwnd, nCmdShow ? nCmdShow : SW_SHOWDEFAULT);
     UpdateWindow(g_hwnd);
-
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr;
-
-    // Segoe UI body + semibold title — dramatically better than the default
-    // bitmap font. Falls back to the built-in font if the TTFs are missing.
-    {
-        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2013, 0x2026,
-                                         0x25A0, 0x25CF, 0};
-        wchar_t windir[MAX_PATH];
-        GetWindowsDirectoryW(windir, MAX_PATH);
-        fs::path fonts = fs::path(windir) / "Fonts";
-        ImFont* body = io.Fonts->AddFontFromFileTTF(
-            (fonts / "segoeui.ttf").string().c_str(), 16.0f, nullptr, ranges);
-        if (!body) body = io.Fonts->AddFontDefault();
-        g_font_title = io.Fonts->AddFontFromFileTTF(
-            (fonts / "seguisb.ttf").string().c_str(), 24.0f, nullptr, ranges);
-        g_font_mono = io.Fonts->AddFontFromFileTTF(
-            (fonts / "consola.ttf").string().c_str(), 14.0f, nullptr, ranges);
-        if (!g_font_title) g_font_title = body;
-        if (!g_font_mono) g_font_mono = body;
-        if (body) io.FontDefault = body;
-    }
-
-    ApplyAppTheme();
-    ImGui_ImplWin32_Init(g_hwnd);
-    ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
-
-    // Lua editor: language definition + starter script.
-    g_text_editor.SetLanguageDefinition(TextEditor::LanguageDefinition::Lua());
-    g_text_editor.SetText(
-        "-- ExoGen — Luau script editor\n"
-        "-- Execute: button or Ctrl+Enter   Save: button or Ctrl+S\n"
-        "-- Scripts live in %APPDATA%\\ExoGen\\workspace\\scripts\n\n"
-        "print(\"hello from ExoGen!\")\n");
-
-    auto last_frame = std::chrono::steady_clock::now();
 
     MSG msg = {};
     while (g_running) {
@@ -1167,116 +1060,29 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         }
         if (!g_running) break;
 
-        try {  // an escaping throw would std::terminate the GUI — stop here instead
-        auto now = std::chrono::steady_clock::now();
-        float dt = std::chrono::duration<float>(now - last_frame).count();
-        last_frame = now;
+        try {  // an escaping throw would std::terminate the GUI — stop instead
+            // Re-fetch the client size in case the window was resized.
+            RECT cr = {};
+            GetClientRect(g_hwnd, &cr);
+            unsigned w = static_cast<unsigned>(cr.right - cr.left);
+            unsigned h = static_cast<unsigned>(cr.bottom - cr.top);
+            if (w == 0 || h == 0) continue;
 
-        ImGui_ImplDX11_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-
-        // Glass backdrop: soft glow blobs painted inside the opaque window.
-        {
-            ImDrawList* bg = ImGui::GetBackgroundDrawList();
-            ImVec2 vp = ImGui::GetMainViewport()->Size;
-            GlowBlob(bg, ImVec2(vp.x * 0.85f, vp.y * 0.06f), 430.0f,
-                     ImVec4(0.20f, 0.47f, 0.94f, 0.17f), 8);
-            GlowBlob(bg, ImVec2(vp.x * 0.08f, vp.y * 0.94f), 400.0f,
-                     ImVec4(0.10f, 0.65f, 0.90f, 0.13f), 8);
-            GlowBlob(bg, ImVec2(vp.x * 0.48f, vp.y * 0.40f), 260.0f,
-                     ImVec4(0.55f, 0.25f, 0.90f, 0.07f), 7);
-        }
-
-        ImGuiViewport* viewport = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(viewport->WorkPos);
-        ImGui::SetNextWindowSize(viewport->WorkSize);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 10));
-        ImGui::Begin("##main", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                         ImGuiWindowFlags_NoBringToFrontOnFocus |
-                         ImGuiWindowFlags_NoSavedSettings);
-        ImGui::PopStyleVar();
-
-        // Header: brand + version + connection pill
-        {
-            ImVec2 header_pos = ImGui::GetCursorScreenPos();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-
-            float title_h = ImGui::GetTextLineHeight();
-            if (g_font_title) ImGui::PushFont(g_font_title);
-            title_h = ImGui::GetTextLineHeight();
-            ImGui::TextUnformatted("ExoGen");
-            if (g_font_title) ImGui::PopFont();
-            float header_h = title_h + 12.0f;
-
-            ImGui::SameLine();
-            ImGui::SetCursorPosY(header_pos.y + (title_h - ImGui::GetTextLineHeight()) * 0.6f);
-            ImGui::TextDisabled("v" EXOGEN_VERSION);
-
-            // Right-aligned status pill, vertically centered on the title.
-            bool conn = IPC::IsConnected();
-            float pill_w = 148.0f;
-            float pill_h = ImGui::GetTextLineHeight() + 10.0f;
-            float pill_y = header_pos.y + (title_h - pill_h) * 0.5f + 2.0f;
-            ImVec2 a(ImGui::GetWindowWidth() - pill_w - 14.0f, pill_y);
-            ImVec2 b(a.x + pill_w, a.y + pill_h);
-            ImU32 fill = ImGui::ColorConvertFloat4ToU32(
-                conn ? ImVec4(0.20f, 0.72f, 0.45f, 0.16f) : ImVec4(1, 1, 1, 0.06f));
-            ImU32 dot = ImGui::ColorConvertFloat4ToU32(
-                conn ? ImVec4(0.20f, 0.72f, 0.45f, 1.0f) : ImVec4(0.50f, 0.53f, 0.60f, 1.0f));
-            ImU32 edge = ImGui::ColorConvertFloat4ToU32(ImVec4(1, 1, 1, 0.12f));
-            dl->AddRectFilled(a, b, fill, 12.0f);
-            dl->AddRect(a, b, edge, 12.0f);
-            dl->AddCircleFilled(ImVec2(a.x + 16.0f, (a.y + b.y) * 0.5f), 4.0f, dot, 16);
-            ImGui::SetCursorScreenPos(ImVec2(a.x + 28.0f, a.y + 5.0f));
-            ImGui::TextUnformatted(conn ? "CORE ATTACHED" : "CORE OFFLINE");
-            ImGui::SetCursorScreenPos(ImVec2(header_pos.x, header_pos.y + header_h));
-        }
-
-        // SaaS layout: left rail + content card area
-        const float rail_w = 186.0f;
-        ImGui::BeginChild("##rail", ImVec2(rail_w, 0), false,
-                          ImGuiWindowFlags_NoScrollbar);
-        RenderRail(rail_w - 16.0f);
-        ImGui::EndChild();
-
-        ImGui::SameLine(0.0f, 8.0f);
-        ImGui::BeginChild("##content", ImVec2(0, 0), true,
-                          ImGuiWindowFlags_NoScrollbar);
-        switch (g_page) {
-            case Page::Injector: RenderInjectorTab(dt); break;
-            case Page::Editor:   RenderEditorTab();   break;
-            case Page::Scripts:  RenderScriptsTab();  break;
-            case Page::Console:  RenderConsoleTab();  break;
-            case Page::Offsets:  RenderOffsetsTab();  break;
-            case Page::Settings: RenderSettingsTab(); break;
-        }
-        ImGui::EndChild();
-
-        ImGui::End();
-
-        // Rendering
-        ImGui::Render();
-        const float clear_color[4] = {0.055f, 0.063f, 0.075f, 1.0f};
-        g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
-        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView,
-                                                   clear_color);
-        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-
-        g_pSwapChain->Present(1, 0);  // vsync — GUI app, keep it calm
+            RenderMainWindow(static_cast<int>(w), static_cast<int>(h));
+            nk_gdi_render(Nk(11, 13, 18));  // clear color
         } catch (...) {
             Console::Error("Unhandled error in the render loop — stopping");
             break;
         }
     }
 
-    ImGui_ImplDX11_Shutdown();
-    ImGui_ImplWin32_Shutdown();
-    ImGui::DestroyContext();
-    CleanupDeviceD3D();
+    // Cleanup.
+    if (g_ctx) nk_gdi_shutdown();
+    if (g_font_body) nk_gdifont_del(g_font_body);
+    if (g_font_mono && g_font_mono != g_font_body) nk_gdifont_del(g_font_mono);
+    ReleaseDC(g_hwnd, dc);
+    DestroyWindow(g_hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
+
     return 0;
 }

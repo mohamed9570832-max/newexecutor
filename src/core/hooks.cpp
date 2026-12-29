@@ -13,12 +13,6 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
-#include <imgui.h>
-#include <imgui_impl_dx11.h>
-#include <imgui_impl_win32.h>
-
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
-    HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 namespace {
 
@@ -35,10 +29,10 @@ ID3D11DeviceContext* g_context = nullptr;
 IDXGISwapChain* g_swapchain = nullptr;
 HWND g_window = nullptr;
 
-bool g_imgui_ready = false;
+bool g_overlay_ready = false;
 bool g_wndproc_hooked = false;
 std::atomic<bool> g_overlay_visible{true};
-std::mutex g_imgui_mu;
+std::mutex g_overlay_mu;
 
 // Toggle hotkey, loaded from config at install time (default VK_INSERT).
 int g_overlay_hotkey = VK_INSERT;
@@ -48,7 +42,7 @@ LuauLoadFn g_orig_luau_load = nullptr;
 
 std::atomic<uintptr_t> g_captured_lua_state{0};
 
-bool InitImGui(IDXGISwapChain* swapchain) {
+bool InitOverlay(IDXGISwapChain* swapchain) {
     if (FAILED(swapchain->GetDevice(__uuidof(ID3D11Device), (void**)&g_device))) {
         Console::Error("GetDevice failed");
         return false;
@@ -60,19 +54,15 @@ bool InitImGui(IDXGISwapChain* swapchain) {
     g_window = desc.OutputWindow;
     g_swapchain = swapchain;
 
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr;
+    int w = GetSystemMetrics(SM_CXSCREEN);
+    int h = GetSystemMetrics(SM_CYSCREEN);
+    if (!GUI::InitOverlay(g_device, g_context, w, h)) {
+        Console::Error("Overlay init failed");
+        return false;
+    }
 
-    ImGui_ImplWin32_Init(g_window);
-    ImGui_ImplDX11_Init(g_device, g_context);
-
-    GUI::ApplyTheme();
-    GUI::LoadFonts();
-
-    g_imgui_ready = true;
-    Console::Info("ImGui initialized");
+    g_overlay_ready = true;
+    Console::Info("Nuklear overlay initialized");
     return true;
 }
 
@@ -80,8 +70,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_KEYDOWN && wParam == g_overlay_hotkey) {
         Hooks::ToggleOverlay();
     }
-    if (g_imgui_ready && g_overlay_visible.load()) {
-        if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) {
+    if (g_overlay_ready && g_overlay_visible.load()) {
+        if (GUI::HandleEvent(hwnd, msg, wParam, lParam)) {
             return true;
         }
     }
@@ -89,13 +79,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 HRESULT WINAPI PresentHook(IDXGISwapChain* swapchain, UINT sync, UINT flags) {
-    if (!g_imgui_ready) {
-        // Serialize the one-time ImGui init: Present can theoretically be
+    if (!g_overlay_ready) {
+        // Serialize the one-time overlay init: Present can theoretically be
         // entered from more than one path before the first frame completes.
-        std::lock_guard<std::mutex> init_lock(g_imgui_mu);
-        if (!g_imgui_ready) {
-            InitImGui(swapchain);
-            if (g_imgui_ready && !g_wndproc_hooked && g_window) {
+        std::lock_guard<std::mutex> init_lock(g_overlay_mu);
+        if (!g_overlay_ready) {
+            InitOverlay(swapchain);
+            if (g_overlay_ready && !g_wndproc_hooked && g_window) {
                 g_orig_wndproc = reinterpret_cast<WNDPROC>(
                     SetWindowLongPtrW(g_window, GWLP_WNDPROC,
                                       reinterpret_cast<LONG_PTR>(WndProc)));
@@ -105,13 +95,8 @@ HRESULT WINAPI PresentHook(IDXGISwapChain* swapchain, UINT sync, UINT flags) {
         }
     }
 
-    if (g_imgui_ready) {
-        ImGui_ImplDX11_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
+    if (g_overlay_ready) {
         if (g_overlay_visible.load()) GUI::Render();
-        ImGui::Render();
-        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     }
 
     return g_orig_present(swapchain, sync, flags);
@@ -119,9 +104,8 @@ HRESULT WINAPI PresentHook(IDXGISwapChain* swapchain, UINT sync, UINT flags) {
 
 HRESULT WINAPI ResizeBuffersHook(IDXGISwapChain* swapchain, UINT count, UINT w,
                                  UINT h, DXGI_FORMAT format, UINT flags) {
-    if (g_imgui_ready) ImGui_ImplDX11_InvalidateDeviceObjects();
+    if (g_overlay_ready) GUI::ResizeOverlay(static_cast<int>(w), static_cast<int>(h));
     auto hr = g_orig_resize(swapchain, count, w, h, format, flags);
-    if (g_imgui_ready) ImGui_ImplDX11_CreateDeviceObjects();
     return hr;
 }
 
@@ -274,11 +258,9 @@ bool InstallAll() {
 void RemoveAll() {
     MH_DisableHook(MH_ALL_HOOKS);
     MH_Uninitialize();
-    if (g_imgui_ready) {
-        ImGui_ImplDX11_Shutdown();
-        ImGui_ImplWin32_Shutdown();
-        ImGui::DestroyContext();
-        g_imgui_ready = false;
+    if (g_overlay_ready) {
+        GUI::Shutdown();
+        g_overlay_ready = false;
     }
     if (g_wndproc_hooked && g_window && g_orig_wndproc) {
         SetWindowLongPtrW(g_window, GWLP_WNDPROC,
