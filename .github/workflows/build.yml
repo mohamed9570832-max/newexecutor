@@ -172,6 +172,19 @@ jobs:
           path: build-output.log
           retention-days: 7
 
+      - name: Post build errors to PR
+        if: failure() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          if (Test-Path build-output.log) {
+            $lines = Get-Content build-output.log
+            $errs = $lines | Where-Object { $_ -match 'error|Error' } | Select-Object -Last 100
+            $body = "## Diagnostic: build errors`n`n`````text`n" + ($errs -join "`n") + "`n````"
+            gh pr comment ${{ github.event.pull_request.number }} --body $body
+          }
+
       - name: Create release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
