@@ -488,7 +488,7 @@ void RenderInjectorTab() {
     }
     if (inject_pressed) StartInject(cached_pid);
 
-    { int v = g_auto_inject; nk_checkbox_label(g_ctx, "Auto-inject when Roblox starts", &v); g_auto_inject = v != 0; }
+    { nk_bool v = g_auto_inject; nk_checkbox_label(g_ctx, "Auto-inject when Roblox starts", &v); g_auto_inject = v; }
     if (g_injected_pid) {
         nk_label(g_ctx, ("injected into pid " + std::to_string(g_injected_pid)).c_str(),
                  NK_TEXT_LEFT);
@@ -588,7 +588,7 @@ void RenderScriptsTab() {
     if (nk_group_begin(g_ctx, "scripts", NK_WINDOW_BORDER)) {
         nk_layout_row_dynamic(g_ctx, 26, 1);
         for (int i = 0; i < static_cast<int>(g_scripts.size()); ++i) {
-            int sel = (i == selected);
+            nk_bool sel = (i == selected);
             if (nk_selectable_label(g_ctx, g_scripts[i].c_str(),
                                     NK_TEXT_LEFT, &sel)) selected = i;
         }
@@ -681,7 +681,7 @@ void RenderConsoleTab() {
             CloseClipboard();
         }
     }
-    { int v = g_autoscroll; nk_checkbox_label(g_ctx, "Auto-scroll", &v); g_autoscroll = v != 0; }
+    { nk_bool v = g_autoscroll; nk_checkbox_label(g_ctx, "Auto-scroll", &v); g_autoscroll = v; }
 
     nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
@@ -825,9 +825,9 @@ void RenderSettingsTab() {
 
     nk_label(g_ctx, "Behavior", NK_TEXT_LEFT);
     nk_layout_row_dynamic(g_ctx, 8.0f, 1);
-    { int v = cfg.auto_execute_on_attach; nk_checkbox_label(g_ctx, "Auto-execute on attach (core)", &v); cfg.auto_execute_on_attach = v != 0; }
-    { int v = cfg.editor_autosave; nk_checkbox_label(g_ctx, "Editor autosave", &v); cfg.editor_autosave = v != 0; }
-    { int v = cfg.enable_console; nk_checkbox_label(g_ctx, "Core console window", &v); cfg.enable_console = v != 0; }
+    { nk_bool v = cfg.auto_execute_on_attach; nk_checkbox_label(g_ctx, "Auto-execute on attach (core)", &v); cfg.auto_execute_on_attach = v; }
+    { nk_bool v = cfg.editor_autosave; nk_checkbox_label(g_ctx, "Editor autosave", &v); cfg.editor_autosave = v; }
+    { nk_bool v = cfg.enable_console; nk_checkbox_label(g_ctx, "Core console window", &v); cfg.enable_console = v; }
     nk_layout_row_dynamic(g_ctx, 0, 1);
     nk_slider_int(g_ctx, 1000, &cfg.http_timeout_ms, 60000, 1000);
     nk_label(g_ctx, "Scripts folder (inside workspace):", NK_TEXT_LEFT);
