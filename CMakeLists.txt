@@ -100,6 +100,18 @@ target_compile_definitions(ExoGenCore PRIVATE
     UNICODE
     _UNICODE
     EXOGEN_VERSION="${PROJECT_VERSION}"
+    # Nuklear feature gates. The D3D11/GDI backends and the application
+    # use nk_labelf (STANDARD_VARARGS), the draw-list API
+    # (nk_convert/nk_draw_foreach/NK_VERTEX_* — VERTEX_BUFFER_OUTPUT) and
+    # struct nk_font_atlas (FONT_BAKING). Without these the symbols are
+    # #ifdef'd out of nuklear.h and the backends fail to compile.
+    NK_INCLUDE_FIXED_TYPES
+    NK_INCLUDE_STANDARD_IO
+    NK_INCLUDE_STANDARD_VARARGS
+    NK_INCLUDE_DEFAULT_ALLOCATOR
+    NK_INCLUDE_VERTEX_BUFFER_OUTPUT
+    NK_INCLUDE_FONT_BAKING
+    NK_INCLUDE_DEFAULT_FONT
 )
 
 target_link_libraries(ExoGenCore PRIVATE
@@ -147,6 +159,14 @@ target_compile_definitions(ExoGen PRIVATE
     UNICODE
     _UNICODE
     EXOGEN_VERSION="${PROJECT_VERSION}"
+    # Nuklear feature gates (see ExoGenCore above).
+    NK_INCLUDE_FIXED_TYPES
+    NK_INCLUDE_STANDARD_IO
+    NK_INCLUDE_STANDARD_VARARGS
+    NK_INCLUDE_DEFAULT_ALLOCATOR
+    NK_INCLUDE_VERTEX_BUFFER_OUTPUT
+    NK_INCLUDE_FONT_BAKING
+    NK_INCLUDE_DEFAULT_FONT
 )
 
 target_link_libraries(ExoGen PRIVATE
