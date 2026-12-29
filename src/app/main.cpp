@@ -113,33 +113,46 @@ void ApplyDarkTheme() {
     const nk_color panel     = Nk(26, 30, 38);
     const nk_color line      = Nk(48, 54, 66);
 
-    s->colors[NK_COLOR_TEXT]                 = text;
-    s->colors[NK_COLOR_WINDOW]               = bg;
-    s->colors[NK_COLOR_HEADER]               = Nk(22, 26, 34);
-    s->colors[NK_COLOR_BORDER]               = line;
-    s->colors[NK_COLOR_BUTTON]               = panel;
-    s->colors[NK_COLOR_BUTTON_HOVER]         = Nk(38, 44, 56);
-    s->colors[NK_COLOR_BUTTON_ACTIVE]        = Nk(48, 54, 66);
-    s->colors[NK_COLOR_TOGGLE]               = panel;
-    s->colors[NK_COLOR_TOGGLE_HOVER]         = Nk(38, 44, 56);
-    s->colors[NK_COLOR_TOGGLE_CURSOR]        = accent;
-    s->colors[NK_COLOR_SELECT]               = Nk(30, 34, 42);
-    s->colors[NK_COLOR_SELECT_ACTIVE]        = Nk(51, 120, 240, 70);
-    s->colors[NK_COLOR_SLIDER]               = Nk(20, 24, 32);
-    s->colors[NK_COLOR_SLIDER_CURSOR]        = accent;
-    s->colors[NK_COLOR_SLIDER_CURSOR_HOVER]  = accent_hi;
-    s->colors[NK_COLOR_SLIDER_CURSOR_ACTIVE] = accent_hi;
-    s->colors[NK_COLOR_PROPERTY]             = Nk(22, 26, 34);
-    s->colors[NK_COLOR_EDIT]                 = Nk(18, 22, 28);
-    s->colors[NK_COLOR_EDIT_CURSOR]          = accent_hi;
-    s->colors[NK_COLOR_COMBO]                = panel;
-    s->colors[NK_COLOR_SCROLLBAR]            = Nk(0, 0, 0, 0);
-    s->colors[NK_COLOR_SCROLLBAR_CURSOR]     = Nk(60, 66, 80);
-    s->colors[NK_COLOR_SCROLLBAR_CURSOR_HOVER]     = Nk(80, 88, 104);
-    s->colors[NK_COLOR_SCROLLBAR_CURSOR_ACTIVE]     = Nk(100, 108, 126);
-    s->colors[NK_COLOR_TAB_HEADER]           = Nk(22, 26, 34);
+    // Nuklear v4 stores colors in a per-widget style, not a flat array.
+    // nk_style_from_table applies a color table to every widget style at once.
+    nk_color table[NK_COLOR_COUNT] = {};
+    table[NK_COLOR_TEXT]                 = text;
+    table[NK_COLOR_WINDOW]               = bg;
+    table[NK_COLOR_HEADER]               = Nk(22, 26, 34);
+    table[NK_COLOR_BORDER]               = line;
+    table[NK_COLOR_BUTTON]               = panel;
+    table[NK_COLOR_BUTTON_HOVER]         = Nk(38, 44, 56);
+    table[NK_COLOR_BUTTON_ACTIVE]        = Nk(48, 54, 66);
+    table[NK_COLOR_TOGGLE]               = panel;
+    table[NK_COLOR_TOGGLE_HOVER]         = Nk(38, 44, 56);
+    table[NK_COLOR_TOGGLE_CURSOR]        = accent;
+    table[NK_COLOR_SELECT]               = Nk(30, 34, 42);
+    table[NK_COLOR_SELECT_ACTIVE]        = Nk(51, 120, 240, 70);
+    table[NK_COLOR_SLIDER]               = Nk(20, 24, 32);
+    table[NK_COLOR_SLIDER_CURSOR]        = accent;
+    table[NK_COLOR_SLIDER_CURSOR_HOVER]  = accent_hi;
+    table[NK_COLOR_SLIDER_CURSOR_ACTIVE] = accent_hi;
+    table[NK_COLOR_PROPERTY]             = Nk(22, 26, 34);
+    table[NK_COLOR_EDIT]                 = Nk(18, 22, 28);
+    table[NK_COLOR_EDIT_CURSOR]          = accent_hi;
+    table[NK_COLOR_COMBO]                = panel;
+    table[NK_COLOR_CHART]                = dim;
+    table[NK_COLOR_CHART_COLOR]          = panel;
+    table[NK_COLOR_CHART_COLOR_HIGHLIGHT] = Nk(222, 82, 71);
+    table[NK_COLOR_SCROLLBAR]            = Nk(0, 0, 0, 0);
+    table[NK_COLOR_SCROLLBAR_CURSOR]     = Nk(60, 66, 80);
+    table[NK_COLOR_SCROLLBAR_CURSOR_HOVER]     = Nk(80, 88, 104);
+    table[NK_COLOR_SCROLLBAR_CURSOR_ACTIVE]     = Nk(100, 108, 126);
+    table[NK_COLOR_TAB_HEADER]           = Nk(22, 26, 34);
+    table[NK_COLOR_KNOB]                 = panel;
+    table[NK_COLOR_KNOB_CURSOR]          = accent;
+    table[NK_COLOR_KNOB_CURSOR_HOVER]    = accent_hi;
+    table[NK_COLOR_KNOB_CURSOR_ACTIVE]   = accent_hi;
+    nk_style_from_table(g_ctx, table);
 
-    s->font = g_font_body ? &g_font_body->nk : nullptr;
+    // nk_style_from_table resets the style font; restore the body font via the
+    // GDI backend helper (struct GdiFont is opaque outside its implementation TU).
+    if (g_font_body) nk_gdi_set_font(g_font_body);
     s->window.spacing.x = 8.0f;
     s->window.spacing.y = 6.0f;
     s->window.padding.x = 10.0f;
@@ -452,7 +465,7 @@ void RenderInjectorTab() {
     StatusLine("CORE", connected ? status : "OFFLINE — host pipe open",
                connected ? Nk(51, 184, 115) : Nk(110, 118, 132));
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
     // Action row
     bool can_inject = cached_pid && dll_ok && !g_injecting.load();
@@ -487,7 +500,7 @@ void RenderInjectorTab() {
         StartInject(cached_pid);
     }
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     nk_label(g_ctx,
              "Injection manual-maps the core into the Roblox process (direct "
              "syscalls, no LoadLibrary). Use the overlay hotkey inside the "
@@ -507,7 +520,7 @@ void SaveActiveScript() {
 
 void RenderEditorTab() {
     // Ctrl+Enter executes the current buffer.
-    if (nk_input_is_key_pressed(g_ctx, NK_KEY_ENTER) &&
+    if (nk_input_is_key_pressed(&g_ctx->input, NK_KEY_ENTER) &&
         (GetKeyState(VK_CONTROL) & (1 << 15))) {
         g_editor.assign(g_editor_buf, static_cast<size_t>(g_editor_len));
         if (g_editor_len > 0) ExecuteFromHost(g_editor, g_active_script);
@@ -534,9 +547,9 @@ void RenderEditorTab() {
                    static_cast<int>(sizeof(g_script_name_buf) - 1), nk_filter_default);
     g_active_script = g_script_name_buf;
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     nk_label(g_ctx, "Ctrl+Enter executes   |   Ctrl+S saves", NK_TEXT_LEFT);
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
     // Multiline editor in a scrolling group.
     UseMonoFont(true);
@@ -566,7 +579,7 @@ void RenderScriptsTab() {
                       SW_SHOWNORMAL);
     }
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
     // Left: script list. Right: actions + new-script.
     nk_layout_row_dynamic(g_ctx, 0, 2);
@@ -621,7 +634,7 @@ void RenderScriptsTab() {
             nk_label(g_ctx, "select a script on the left", NK_TEXT_LEFT);
         }
 
-        nk_separator(g_ctx);
+        nk_layout_row_dynamic(g_ctx, 8.0f, 1);
         static char new_name[128] = "";
         nk_label(g_ctx, "New script name:", NK_TEXT_LEFT);
         nk_layout_row_dynamic(g_ctx, 30, 1);
@@ -670,7 +683,7 @@ void RenderConsoleTab() {
     }
     { int v = g_autoscroll; nk_checkbox_label(g_ctx, "Auto-scroll", &v); g_autoscroll = v != 0; }
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
     static struct nk_scroll log_scroll = {};
     UseMonoFont(true);
@@ -737,7 +750,7 @@ void RenderOffsetsTab() {
             nk_label(g_ctx, "running build: unknown (inject first)", NK_TEXT_LEFT);
     }
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
     // Live calibration report from the injected core.
     bool connected = IPC::IsConnected();
@@ -796,7 +809,7 @@ void RenderSettingsTab() {
     auto& cfg = Config::Get();
 
     nk_label(g_ctx, "Overlay", NK_TEXT_LEFT);
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     nk_labelf(g_ctx, NK_TEXT_LEFT, "Overlay hotkey (virtual-key code): %d",
               cfg.overlay_hotkey);
     nk_label(g_ctx, "(INSERT=45 HOME=36 END=35 PGUP=33 PGDN=34 F5=116 F6=117 F7=118)",
@@ -811,7 +824,7 @@ void RenderSettingsTab() {
     nk_slider_int(g_ctx, 10, &cfg.editor_font_size, 24, 1);
 
     nk_label(g_ctx, "Behavior", NK_TEXT_LEFT);
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     { int v = cfg.auto_execute_on_attach; nk_checkbox_label(g_ctx, "Auto-execute on attach (core)", &v); cfg.auto_execute_on_attach = v != 0; }
     { int v = cfg.editor_autosave; nk_checkbox_label(g_ctx, "Editor autosave", &v); cfg.editor_autosave = v != 0; }
     { int v = cfg.enable_console; nk_checkbox_label(g_ctx, "Core console window", &v); cfg.enable_console = v != 0; }
@@ -829,10 +842,10 @@ void RenderSettingsTab() {
     }
 
     nk_label(g_ctx, "Appearance", NK_TEXT_LEFT);
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     nk_label(g_ctx, "Theme: dark (only theme in this release)", NK_TEXT_LEFT);
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     nk_layout_row_static(g_ctx, 30, 0, 2);
     if (nk_button_text(g_ctx, "Save settings", -1)) {
         Config::Save();
@@ -844,16 +857,15 @@ void RenderSettingsTab() {
                       SW_SHOWNORMAL);
     }
 
-    nk_separator(g_ctx);
+    nk_layout_row_dynamic(g_ctx, 8.0f, 1);
     nk_labelf(g_ctx, NK_TEXT_LEFT, "ExoGen v%s — Roblox Luau executor (educational)",
               EXOGEN_VERSION);
 }
 
 void RenderMainWindow(int width, int height) {
     // Full-screen frameless window.
-    struct nk_panel win;
     nk_clear(g_ctx);
-    if (nk_begin(g_ctx, &win, "ExoGen",
+    if (nk_begin(g_ctx, "ExoGen",
                  nk_rect(0, 0, static_cast<float>(width), static_cast<float>(height)),
                  NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
         // Header: brand + version + connection status.
@@ -865,7 +877,7 @@ void RenderMainWindow(int width, int height) {
                          NK_TEXT_RIGHT,
                          connected ? Nk(51, 184, 115) : Nk(110, 118, 132));
 
-        nk_separator(g_ctx);
+        nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
         // Tab bar.
         const char* tabs[] = {"Injector", "Editor", "Scripts", "Console",
@@ -875,7 +887,7 @@ void RenderMainWindow(int width, int height) {
             if (nk_button_text(g_ctx, tabs[i], -1)) g_page = static_cast<Page>(i);
         }
 
-        nk_separator(g_ctx);
+        nk_layout_row_dynamic(g_ctx, 8.0f, 1);
 
         // Content area (scrollable).
         nk_layout_row_dynamic(g_ctx, 0, 1);
