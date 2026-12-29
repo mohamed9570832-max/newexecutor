@@ -13,3 +13,8 @@
 
 #define NK_GDI_IMPLEMENTATION
 #include "thirdparty/nuklear/nuklear_gdi.h"
+
+// AlphaBlend() lives in gdi32.dll. Add the import library directly so the
+// linker resolves it regardless of how CMake orders the link line (which can
+// place the vcpkg spdlog libraries before this TU's object file).
+#pragma comment(lib, "gdi32.lib")
