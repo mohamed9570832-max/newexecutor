@@ -181,6 +181,7 @@ target_link_libraries(ExoGen PRIVATE
 # Require admin.
 target_link_options(ExoGen PRIVATE
     "/MANIFESTUAC:\"level='requireAdministrator' uiAccess='false'\""
+    "gdi32.lib"
 )
 
 install(TARGETS ExoGen ExoGenCore

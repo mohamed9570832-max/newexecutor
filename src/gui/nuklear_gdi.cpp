@@ -1,3 +1,7 @@
+// AlphaBlend() lives in gdi32.dll. Add the import library at the very top
+// so the linker always resolves it regardless of link-line ordering.
+#pragma comment(lib, "gdi32.lib")
+
 // Nuklear core + GDI backend implementation for the ExoGen desktop GUI (EXE).
 //
 // Nuklear is a single-header immediate-mode GUI library. The core
@@ -13,8 +17,3 @@
 
 #define NK_GDI_IMPLEMENTATION
 #include "thirdparty/nuklear/nuklear_gdi.h"
-
-// AlphaBlend() lives in gdi32.dll. Add the import library directly so the
-// linker resolves it regardless of how CMake orders the link line (which can
-// place the vcpkg spdlog libraries before this TU's object file).
-#pragma comment(lib, "gdi32.lib")
