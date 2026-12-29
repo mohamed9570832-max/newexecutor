@@ -126,6 +126,7 @@ set(ROBRUSH_EXE_SOURCES
     src/injector/syscall.asm
     src/ipc/server.cpp
     src/core/console.cpp
+    src/core/offset_profiles.cpp
     src/utils/config.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
 )

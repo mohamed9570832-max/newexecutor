@@ -3,7 +3,6 @@
 #include "core/offset_profiles.hpp"
 #include "core/console.hpp"
 
-#define WIN32_LEAN_AND_MEAN
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
