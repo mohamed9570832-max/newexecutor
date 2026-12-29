@@ -212,10 +212,9 @@ bool HasActiveProfile() {
     return g_active >= 0;
 }
 
-const std::string& ActiveVersion() {
-    static const std::string empty;
+std::string ActiveVersion() {
     std::lock_guard<std::mutex> lock(g_mu);
-    return g_active >= 0 ? g_profiles[g_active].version : empty;
+    return g_active >= 0 ? g_profiles[g_active].version : std::string();
 }
 
 size_t ActiveCount() {
@@ -234,10 +233,10 @@ uintptr_t Get(const std::string& cls, const std::string& prop) {
     return 0;
 }
 
-const std::vector<Entry>& ActiveEntries() {
-    static const std::vector<Entry> empty;
+std::vector<Entry> ActiveEntries() {
     std::lock_guard<std::mutex> lock(g_mu);
-    return g_active >= 0 ? g_profiles[g_active].entries : empty;
+    if (g_active < 0) return {};
+    return g_profiles[g_active].entries;
 }
 
 std::vector<Info> ListProfiles() {

@@ -25,7 +25,14 @@ DWORD FindByName(const wchar_t* exe_name) {
 }
 
 HANDLE Open(DWORD pid) {
-    return OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
+    // Request only the rights the manual mapper actually uses. Asking for
+    // PROCESS_ALL_ACCESS makes OpenProcess fail against protected/heavily
+    // restricted targets (e.g. Hyperion) even when the rights we need would
+    // have been granted.
+    constexpr DWORD kAccess =
+        PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_READ |
+        PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION | SYNCHRONIZE;
+    return OpenProcess(kAccess, FALSE, pid);
 }
 
 void Close(HANDLE h) {

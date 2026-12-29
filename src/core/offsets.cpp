@@ -167,6 +167,18 @@ void FillFromCache() {
     }
 }
 
+// Same as IsExecutionReady() but assumes g_mu is already held (Scan() calls
+// it while holding the lock, so the public locking version cannot be reused
+// there without deadlocking on a non-recursive mutex).
+bool IsExecutionReadyLocked() {
+    bool sc = false, ll = false;
+    for (const auto& e : g_entries) {
+        if (e.name == "ScriptContext" && e.found) sc = true;
+        if (e.name == "luau_load" && e.found) ll = true;
+    }
+    return sc && ll && Luau::IsResolved();
+}
+
 }  // namespace
 
 std::string BuildVersion() {
@@ -207,7 +219,7 @@ std::string BuildVersion() {
 
 bool Scan() {
     std::lock_guard<std::mutex> lock(g_mu);
-    if (g_scanned) return IsExecutionReady();
+    if (g_scanned) return IsExecutionReadyLocked();
 
     g_base = Mem::ModuleBase(L"RobloxPlayerBeta.exe");
     if (!g_base) {
@@ -275,7 +287,7 @@ bool Scan() {
 
     SaveCache();
     g_scanned = true;
-    return IsExecutionReady();
+    return IsExecutionReadyLocked();
 }
 
 void Invalidate() {
@@ -288,9 +300,13 @@ void Invalidate() {
     Console::Info("Offsets: cache invalidated; next scan re-derives everything");
 }
 
-const std::vector<Entry>& Report() { return g_entries; }
+std::vector<Entry> Report() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_entries;
+}
 
 uintptr_t Get(const std::string& name) {
+    std::lock_guard<std::mutex> lock(g_mu);
     if (!g_base) g_base = Mem::ModuleBase(L"RobloxPlayerBeta.exe");
     for (const auto& e : g_entries) {
         if (e.name == name && e.found) {
@@ -301,12 +317,8 @@ uintptr_t Get(const std::string& name) {
 }
 
 bool IsExecutionReady() {
-    bool sc = false, ll = false;
-    for (const auto& e : g_entries) {
-        if (e.name == "ScriptContext" && e.found) sc = true;
-        if (e.name == "luau_load" && e.found) ll = true;
-    }
-    return sc && ll && Luau::IsResolved();
+    std::lock_guard<std::mutex> lock(g_mu);
+    return IsExecutionReadyLocked();
 }
 
 }  // namespace Offsets

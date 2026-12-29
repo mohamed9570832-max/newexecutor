@@ -18,6 +18,14 @@
 
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -93,6 +101,25 @@ inline void SplitCommand(const std::string& msg, std::string& cmd, std::string& 
         cmd.assign(msg, 0, tab);
         rest.assign(msg, tab + 1, std::string::npos);
     }
+}
+
+// Write all of `data` to a byte-mode named pipe, looping over partial
+// writes. WriteFile on a named pipe may return TRUE with a byte count smaller
+// than requested (the pipe buffer is only 8 KB), so a single call would
+// silently truncate large EXEC payloads and break the writer thread.
+inline bool WritePipeAll(HANDLE pipe, const char* data, size_t size) {
+    size_t total = 0;
+    while (total < size) {
+        DWORD chunk = static_cast<DWORD>(size - total);
+        if (chunk > 0x10000) chunk = 0x10000;  // keep each call bounded
+        DWORD written = 0;
+        if (!WriteFile(pipe, data + total, chunk, &written, nullptr) ||
+            written == 0) {
+            return false;
+        }
+        total += written;
+    }
+    return true;
 }
 
 }  // namespace IPC

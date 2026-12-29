@@ -1,5 +1,6 @@
 #include "core/console.hpp"
 
+#include <cstdio>
 #include <mutex>
 #include <string>
 

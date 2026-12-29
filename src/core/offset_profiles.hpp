@@ -43,7 +43,9 @@ size_t LoadProfiles();
 bool HasActiveProfile();
 
 // The active profile's version id (e.g. "version-52ce6b53b208434f").
-const std::string& ActiveVersion();
+// Returned by value: the profile table can be rebuilt under the lock, so a
+// reference into it would dangle as soon as the mutex is released.
+std::string ActiveVersion();
 
 // Number of entries in the active profile.
 size_t ActiveCount();
@@ -51,8 +53,9 @@ size_t ActiveCount();
 // Class::Property lookup in the active profile ("FakeDataModel", "Pointer").
 uintptr_t Get(const std::string& cls, const std::string& prop);
 
-// All entries of the active profile (for diagnostics).
-const std::vector<Entry>& ActiveEntries();
+// All entries of the active profile (for diagnostics). Returned by value for
+// the same lifetime-safety reason as ActiveVersion().
+std::vector<Entry> ActiveEntries();
 
 // One loaded profile file, for listing in the UI.
 struct Info {

@@ -21,14 +21,13 @@ uintptr_t FindScriptContext() {
         return 0;
     }
 
-    auto addr = OffsetScanner::ScanForScriptContext();
-    if (!addr) {
+    // ScanForScriptContext already resolves the RIP-relative load and returns
+    // the global's address (not the instruction address).
+    g_script_context = OffsetScanner::ScanForScriptContext();
+    if (!g_script_context) {
         Console::Error("ScriptContext pattern scan failed (unsupported build?)");
         return 0;
     }
-
-    auto disp = *reinterpret_cast<int32_t*>(addr + 3);
-    g_script_context = addr + 7 + disp;
     Console::Info("ScriptContext: found");
     return g_script_context;
 }

@@ -38,6 +38,7 @@ HWND g_window = nullptr;
 bool g_imgui_ready = false;
 bool g_wndproc_hooked = false;
 std::atomic<bool> g_overlay_visible{true};
+std::mutex g_imgui_mu;
 
 // Toggle hotkey, loaded from config at install time (default VK_INSERT).
 int g_overlay_hotkey = VK_INSERT;
@@ -89,13 +90,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 HRESULT WINAPI PresentHook(IDXGISwapChain* swapchain, UINT sync, UINT flags) {
     if (!g_imgui_ready) {
-        InitImGui(swapchain);
-        if (g_imgui_ready && !g_wndproc_hooked && g_window) {
-            g_orig_wndproc = reinterpret_cast<WNDPROC>(
-                SetWindowLongPtrW(g_window, GWLP_WNDPROC,
-                                  reinterpret_cast<LONG_PTR>(WndProc)));
-            g_wndproc_hooked = true;
-            Console::Info("WndProc hooked");
+        // Serialize the one-time ImGui init: Present can theoretically be
+        // entered from more than one path before the first frame completes.
+        std::lock_guard<std::mutex> init_lock(g_imgui_mu);
+        if (!g_imgui_ready) {
+            InitImGui(swapchain);
+            if (g_imgui_ready && !g_wndproc_hooked && g_window) {
+                g_orig_wndproc = reinterpret_cast<WNDPROC>(
+                    SetWindowLongPtrW(g_window, GWLP_WNDPROC,
+                                      reinterpret_cast<LONG_PTR>(WndProc)));
+                g_wndproc_hooked = true;
+                Console::Info("WndProc hooked");
+            }
         }
     }
 
@@ -185,9 +191,20 @@ bool InstallPresentHook() {
         return false;
     }
 
+    // IDXGISwapChain vtable layout (x64):
+    //   [0..2]  IUnknown            (QueryInterface, AddRef, Release)
+    //   [3..7]  IDXGIObject         (GetParent, SetPrivateData, GetPrivateData,
+    //                                GetPrivateDataAsPointer, SetName)
+    //   [8]     IDXGIDeviceSubObject::GetDevice
+    //   [9]     Present
+    //   [10]    GetBuffer
+    //   [11]    SetFullscreenState
+    //   [12]    GetFullscreenState
+    //   [13]    GetDesc
+    //   [14]    ResizeBuffers
     auto* vtable = *reinterpret_cast<void***>(sc);
-    void* present_addr = vtable[8];
-    void* resize_addr = vtable[13];
+    void* present_addr = vtable[9];
+    void* resize_addr = vtable[14];
 
     Console::Info("Installing Present hook...");
     MH_STATUS st1 = MH_CreateHook(present_addr, &PresentHook,

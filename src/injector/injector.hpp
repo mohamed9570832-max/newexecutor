@@ -20,7 +20,8 @@ namespace Injector {
 // - Resolves imports itself (kernel32/user32/ntdll only).
 // - Handles base relocations.
 // - Calls the DLL's entry point on a new thread.
-// - Does NOT register the module in PEB->Ldr.
+// - Registers the mapped image in the target PEB->Ldr (best-effort; skipped
+//   safely if the target's module lists cannot be validated).
 bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path);
 
 }  // namespace Injector
