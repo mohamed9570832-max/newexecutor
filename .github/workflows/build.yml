@@ -176,17 +176,20 @@ jobs:
           retention-days: 7
 
       - name: Post build errors to PR
-        if: failure() && github.event_name == 'pull_request'
+        if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
           if (Test-Path build-output.log) {
-            $lines = Get-Content build-output.log
-            $head = $lines | Select-Object -First 60
-            $errs = $lines | Where-Object { $_ -match 'error|Error' } | Select-Object -Last 90
-            $body = "## Diagnostic: build log`n`n**first 60 lines:**`n`````text`n" + ($head -join "`n") + "`n````" + "`n`n**errors:**`n`````text`n" + ($errs -join "`n") + "`n````"
-            gh pr comment ${{ github.event.pull_request.number }} --body $body
+            $prNum = (gh pr list --head ${{ github.head_ref }} --state open --limit 1 --json number --jq '.[0].number')
+            if ($prNum) {
+              $lines = Get-Content build-output.log
+              $head = $lines | Select-Object -First 60
+              $errs = $lines | Where-Object { $_ -match 'error|Error' } | Select-Object -Last 90
+              $body = "## Diagnostic: build log`n`n**first 60 lines:**`n`````text`n" + ($head -join "`n") + "`n````" + "`n`n**errors:**`n`````text`n" + ($errs -join "`n") + "`n````"
+              gh pr comment $prNum --body $body
+            }
           }
 
       - name: Create release (tags only)
