@@ -16,6 +16,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+/* COBJMACROS must be defined BEFORE <windows.h> so the COM method-call
+   macros (ID3D11DeviceContext_*, ID3D11Device_*) that <d3d11.h> provides
+   under COBJMACROS are set up. The upstream demo defines it here, before
+   <windows.h>; defining it only in the implementation section (after
+   <windows.h>) leaves those macros undefined. */
+#define COBJMACROS
 #include <windows.h>
 
 typedef struct ID3D11Device ID3D11Device;
