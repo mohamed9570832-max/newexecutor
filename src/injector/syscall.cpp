@@ -14,7 +14,8 @@
 // Defined in syscall.asm.
 extern "C" uint64_t RobRushSyscallDirect(
     void* a1, void* a2, void* a3, void* a4,
-    void* a5, void* a6, uint32_t ssn);
+    void* a5, void* a6, void* a7, void* a8, void* a9,
+    void* a10, void* a11, uint32_t ssn);
 
 namespace Syscall {
 
@@ -57,9 +58,12 @@ uint32_t GetSSN(const char* function_name) {
 }
 
 uint64_t Invoke(uint32_t ssn, void* a1, void* a2, void* a3, void* a4,
-                void* a5, void* a6) {
+                void* a5, void* a6, void* a7, void* a8, void* a9,
+                void* a10, void* a11) {
     if (!ssn) return STATUS_UNSUCCESSFUL;
-    return RobRushSyscallDirect(a1, a2, a3, a4, a5, a6, ssn);
+    // Fixed 12-parameter layout: the stub always reads the SSN at [rsp+60h].
+    return RobRushSyscallDirect(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11,
+                                ssn);
 }
 
 NTSTATUS NtAllocateVirtualMemory(HANDLE process, PVOID* base, ULONG_PTR zero_bits,
@@ -90,6 +94,37 @@ NTSTATUS NtWriteVirtualMemory(HANDLE process, PVOID base, PVOID buffer,
         buffer,
         reinterpret_cast<void*>(size),
         bytes_written
+    ));
+}
+
+NTSTATUS NtReadVirtualMemory(HANDLE process, PVOID base, PVOID buffer,
+                            SIZE_T size, PSIZE_T bytes_read) {
+    uint32_t ssn = SafeSSN("NtReadVirtualMemory");
+    if (!ssn) return STATUS_UNSUCCESSFUL;
+
+    return static_cast<NTSTATUS>(Invoke(
+        ssn,
+        process,
+        base,
+        buffer,
+        reinterpret_cast<void*>(size),
+        bytes_read
+    ));
+}
+
+NTSTATUS NtQueryInformationProcess(HANDLE process, LONG class_id,
+                                   PVOID info, SIZE_T info_size,
+                                   PSIZE_T return_length) {
+    uint32_t ssn = SafeSSN("NtQueryInformationProcess");
+    if (!ssn) return STATUS_UNSUCCESSFUL;
+
+    return static_cast<NTSTATUS>(Invoke(
+        ssn,
+        process,
+        UlongToPtr(static_cast<ULONG>(class_id)),
+        info,
+        reinterpret_cast<void*>(info_size),
+        return_length
     ));
 }
 
@@ -125,13 +160,23 @@ NTSTATUS NtCreateThreadEx(PHANDLE thread, ACCESS_MASK access, PVOID obj_attr,
                           HANDLE process, PVOID start, PVOID arg,
                           ULONG flags, SIZE_T stack_zero, SIZE_T stack_size,
                           SIZE_T param_size, PVOID param) {
-    using Fn = NTSTATUS(NTAPI*)(PHANDLE, ACCESS_MASK, PVOID, HANDLE, PVOID, PVOID,
-                                ULONG, SIZE_T, SIZE_T, SIZE_T, PVOID);
-    auto fn = reinterpret_cast<Fn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreateThreadEx"));
-    if (!fn) return STATUS_UNSUCCESSFUL;
-    return fn(thread, access, obj_attr, process, start, arg,
-              flags, stack_zero, stack_size, param_size, param);
+    uint32_t ssn = SafeSSN("NtCreateThreadEx");
+    if (!ssn) return STATUS_UNSUCCESSFUL;
+
+    return static_cast<NTSTATUS>(Invoke(
+        ssn,
+        thread,
+        UlongToPtr(access),
+        obj_attr,
+        process,
+        start,
+        arg,
+        UlongToPtr(flags),
+        reinterpret_cast<void*>(stack_zero),
+        reinterpret_cast<void*>(stack_size),
+        reinterpret_cast<void*>(param_size),
+        param
+    ));
 }
 
 }  // namespace Syscall

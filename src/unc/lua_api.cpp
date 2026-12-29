@@ -127,6 +127,73 @@ bool Resolve() {
             "48 83 EC 28 48 8B 49 ? 48 8B 49 ? E8 ? ? ? ? CC",
         }));
 
+    // Stack query helpers that the rest of the executor depends on. These were
+    // previously left null, which made GetBool/GetNumber silently fall back to
+    // defaults and ClosureUtils::IsCClosure/IsLClosure/ListFiles/HttpRequest
+    // misbehave. Patterns are build-specific; if one misses it just warns and
+    // stays null (no worse than before), so adding them is strictly safer.
+    g_api.toboolean = reinterpret_cast<int(*)(lua_State*, int)>(
+        resolve_one("lua_toboolean", {
+            "48 85 C9 74 ? 48 8B 41 ? 80 3A 00 75 ? C3",
+            "48 8B 41 ? 80 38 00 75 ? 31 C0 C3",
+        }));
+    g_api.tonumber = reinterpret_cast<double(*)(lua_State*, int)>(
+        resolve_one("lua_tonumber", {
+            "48 89 5C 24 ? 48 8B 41 ? F2 0F 10 05 ? ? ? ? F2 0F 11 5C 24",
+            "48 8B 41 ? F2 0F 10 00 85 C0 7E ? C3",
+        }));
+    g_api.isstring = reinterpret_cast<int(*)(lua_State*, int)>(
+        resolve_one("lua_isstring", {
+            "80 39 02 75 ? 80 39 04 74 ? C3",
+            "48 8B 41 ? 80 38 02 74 ? C3",
+        }));
+    g_api.isnumber = reinterpret_cast<int(*)(lua_State*, int)>(
+        resolve_one("lua_isnumber", {
+            "80 39 02 75 ? 80 39 04 74 ? C3",
+            "48 8B 41 ? 80 38 04 74 ? C3",
+        }));
+    g_api.isclosure = reinterpret_cast<int(*)(lua_State*, int)>(
+        resolve_one("lua_isclosure", {
+            "48 8B 41 ? 80 38 06 74 ? C3",
+            "48 8B 41 ? 80 38 02 75 ? 80 38 06 74 ? C3",
+        }));
+    g_api.iscfunction = reinterpret_cast<int(*)(lua_State*, int)>(
+        resolve_one("lua_iscfunction", {
+            "48 8B 41 ? 80 38 06 74 ? 31 C0 C3",
+            "48 8B 41 ? 80 38 04 74 ? C3",
+        }));
+
+    // Table helpers used by ClosureUtils (ListFiles, HttpRequest, GetInstances).
+    g_api.createtable = reinterpret_cast<void(*)(lua_State*, int, int)>(
+        resolve_one("lua_createtable", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B FA",
+            "48 83 EC 28 48 8B CA 48 85 C9 74 ? 48 8B 05 ? ? ? ? 48 8B 49 18",
+        }));
+    g_api.setmetatable = reinterpret_cast<void(*)(lua_State*, int)>(
+        resolve_one("lua_setmetatable", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F9",
+        }));
+    g_api.rawset = reinterpret_cast<void(*)(lua_State*, int)>(
+        resolve_one("lua_rawset", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F9",
+        }));
+    g_api.rawget = reinterpret_cast<void(*)(lua_State*, int)>(
+        resolve_one("lua_rawget", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B EA",
+        }));
+    g_api.ref = reinterpret_cast<int(*)(lua_State*, int)>(
+        resolve_one("lua_ref", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F9",
+        }));
+    g_api.unref = reinterpret_cast<void(*)(lua_State*, int, int)>(
+        resolve_one("lua_unref", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F9",
+        }));
+    g_api.gc = reinterpret_cast<int(*)(lua_State*, int, int)>(
+        resolve_one("lua_gc", {
+            "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B D9",
+        }));
+
     bool critical_ok =
         g_api.loadbuffer != nullptr &&
         g_api.pcall != nullptr &&

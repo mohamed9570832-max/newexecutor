@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -229,6 +230,36 @@ fs::path ScriptsDir() {
     return dir;
 }
 
+// The injected core runs from a manual-mapped image that the Windows loader
+// does not know about, so it cannot locate the bundled profiles next to
+// RobRush.exe. Seed them into the per-user profile dir (which the core does
+// search) without overwriting any user-dropped dump of the same name.
+void SeedBundledOffsetProfiles() {
+    wchar_t* appdata = nullptr;
+    size_t len = 0;
+    _wdupenv_s(&appdata, &len, L"APPDATA");
+    fs::path user_dir = appdata ? fs::path(appdata) / L"RobRush" / L"offsets_profiles"
+                                : fs::temp_directory_path() / "RobRush" / "offsets_profiles";
+    if (appdata) free(appdata);
+
+    std::error_code ec;
+    fs::create_directories(user_dir, ec);
+    const fs::path bundled_dirs[] = {ExeDir() / L"assets" / L"offsets",
+                                     ExeDir() / L"offsets"};
+    for (const auto& dir : bundled_dirs) {
+        if (!fs::is_directory(dir, ec)) continue;
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            if (ec || !entry.is_regular_file(ec)) continue;
+            auto ext = entry.path().extension().wstring();
+            for (auto& c : ext) c = static_cast<wchar_t>(std::towlower(c));
+            if (ext != L".txt" && ext != L".dump") continue;
+            fs::path dst = user_dir / entry.path().filename();
+            if (fs::exists(dst, ec)) continue;  // user copy wins
+            fs::copy_file(entry.path(), dst, fs::copy_options::none, ec);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // App state shared with IPC threads
 // ---------------------------------------------------------------------------
@@ -239,6 +270,7 @@ std::string g_offsets_report;
 
 std::atomic<bool> g_injecting{false};
 DWORD g_injected_pid = 0;
+DWORD g_auto_attempt_pid = 0;  // pid we already auto-tried (success or failure)
 bool g_admin = false;
 
 std::string g_editor;  // kept in sync for scripts-tab handoff
@@ -1018,6 +1050,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     Config::Load();
     g_admin = IsAdmin();
+    SeedBundledOffsetProfiles();
     RefreshScripts();
 
     // Persistent file log (always on — the only record when enable_console=0).

@@ -28,7 +28,14 @@ uintptr_t ScanForScriptContext() {
         "48 8B 0D ? ? ? ? 48 8B 01 FF 90 ? ? ? ? 48 85 C0",
         "48 8B 0D ? ? ? ? 48 8B 41 08 48 8B 88 ? ? ? ?",
     };
-    return TryPatterns(Mem::ModuleBase(L"RobloxPlayerBeta.exe"), patterns);
+    auto addr = TryPatterns(Mem::ModuleBase(L"RobloxPlayerBeta.exe"), patterns);
+    if (!addr) return 0;
+    // The pattern matches a `mov reg, [rip+disp32]` that loads the global
+    // ScriptContext pointer. Return the LOADED address (the global), not the
+    // instruction address, so consumers (Offsets::Get, roblox.cpp) get the
+    // actual global's RVA rather than the code RVA.
+    auto disp = *reinterpret_cast<int32_t*>(addr + 3);
+    return addr + 7 + disp;
 }
 
 uintptr_t ScanForTaskScheduler() {

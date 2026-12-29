@@ -30,6 +30,7 @@ std::condition_variable g_cv;
 std::deque<std::string> g_out;
 HANDLE g_pipe = nullptr;
 bool g_connected = false;
+bool g_stop = false;
 bool g_started = false;
 void (*g_handler)(const std::string&) = nullptr;
 
@@ -72,18 +73,16 @@ void WriterThread(HANDLE pipe) {
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(g_mu);
-            g_cv.wait(lock, [] { return !g_out.empty(); });
+            g_cv.wait(lock, [] { return !g_out.empty() || g_stop; });
+            if (g_stop && g_out.empty()) return;
             batch.clear();
             while (!g_out.empty()) {
                 EncodeFrame(g_out.front(), batch);
                 g_out.pop_front();
             }
         }
-        DWORD written = 0;
-        if (!WriteFile(pipe, batch.data(), static_cast<DWORD>(batch.size()),
-                       &written, nullptr) ||
-            written != batch.size()) {
-            break;
+        if (!WritePipeAll(pipe, batch.data(), batch.size())) {
+            break;  // pipe broke; the reader notices too and tears down
         }
     }
 }
@@ -113,6 +112,7 @@ void ServerThread() {
 
         {
             std::lock_guard<std::mutex> lock(g_mu);
+            g_stop = false;
             g_pipe = pipe;
             g_connected = true;
         }
@@ -126,7 +126,9 @@ void ServerThread() {
             std::lock_guard<std::mutex> lock(g_mu);
             g_connected = false;
             g_pipe = nullptr;
+            g_stop = true;
         }
+        g_cv.notify_all();  // wake the writer so it can exit cleanly
         FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
         CloseHandle(pipe);
