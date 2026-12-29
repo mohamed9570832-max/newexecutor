@@ -26,12 +26,13 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
-#include <dxgi1_3.h>  // DXGI_MATRIX_3X2_F (IDXGISwapChain2::SetMatrixTransform)
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 #include <imgui_stdlib.h>
+
+#include "TextEditor.h"  // vendored ImGuiColorTextEdit (Lua editor)
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/base_sink.h>
@@ -74,11 +75,9 @@ namespace {
 ID3D11Device* g_pd3dDevice = nullptr;
 ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
 IDXGISwapChain* g_pSwapChain = nullptr;
-IDXGISwapChain2* g_pSwapChain2 = nullptr;   // composition path only
 ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
 HWND g_hwnd = nullptr;
 bool g_running = true;
-bool g_composition = false;                  // true = transparent glass swapchain
 ImFont* g_font_title = nullptr;
 ImFont* g_font_mono = nullptr;
 
@@ -87,38 +86,21 @@ void CleanupDeviceD3D();
 void CreateRenderTarget();
 void CleanupRenderTarget();
 
-// True OS-level glass: dark titlebar + acrylic system backdrop. On Win11
-// 22H2+ this enables DWMWA_SYSTEMBACKDROP_TYPE (acrylic); on Win10 it falls
-// back to DwmEnableBlurBehindWindow.
+// Dark titlebar only — the glass look is painted inside the window, which
+// renders identically on every machine (no DWM backdrop dependency).
 void EnableGlassWindow(HWND hwnd) {
     BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-
-    constexpr DWORD DWMWA_SYSTEMBACKDROP_TYPE = 38;
-    constexpr int DWMSBT_TRANSIENTWINDOW = 3;  // acrylic
-    int backdrop = DWMSBT_TRANSIENTWINDOW;
-    HRESULT hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
-                                       &backdrop, sizeof(backdrop));
-    if (FAILED(hr)) {
-        DWM_BLURBEHIND bb = {};
-        bb.dwFlags = DWM_BB_ENABLE;
-        bb.fEnable = TRUE;
-        DwmEnableBlurBehindWindow(hwnd, &bb);
-    }
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return true;
     switch (msg) {
         case WM_SIZE:
-            if (g_pd3dDevice && wParam != SIZE_MINIMIZED) {
+            if (g_pd3dDevice && wParam != SIZE_MINIMIZED && g_pSwapChain) {
                 CleanupRenderTarget();
                 g_pSwapChain->ResizeBuffers(0, LOWORD(lParam), HIWORD(lParam),
                                             DXGI_FORMAT_UNKNOWN, 0);
-                if (g_pSwapChain2) {
-                    DXGI_MATRIX_3X2_F identity = {1, 0, 0, 1, 0, 0};
-                    g_pSwapChain2->SetMatrixTransform(&identity);
-                }
                 CreateRenderTarget();
             }
             return 0;
@@ -132,93 +114,57 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 bool CreateDeviceD3D(HWND hWnd) {
     D3D_FEATURE_LEVEL feature_level;
 
-    // Preferred path: composition swapchain with premultiplied alpha and
-    // WS_EX_NOREDIRECTIONBITMAP. The DWM acrylic backdrop then shows through
-    // the app — real glassmorphism, not a fake gradient.
-    {
-        HRESULT hr = D3D11CreateDevice(
-            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-            &g_pd3dDevice, &feature_level, &g_pd3dDeviceContext);
-        if (SUCCEEDED(hr)) {
-            IDXGIDevice* dxgi_dev = nullptr;
-            IDXGIAdapter* adapter = nullptr;
-            IDXGIFactory2* factory = nullptr;
-            if (SUCCEEDED(g_pd3dDevice->QueryInterface(__uuidof(IDXGIDevice),
-                                                       (void**)&dxgi_dev)) &&
-                SUCCEEDED(dxgi_dev->GetAdapter(&adapter)) &&
-                SUCCEEDED(adapter->GetParent(__uuidof(IDXGIFactory2),
-                                             (void**)&factory))) {
-                RECT rc = {};
-                GetClientRect(hWnd, &rc);
+    DXGI_SWAP_CHAIN_DESC sd = {};
+    sd.BufferCount = 2;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = hWnd;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 
-                DXGI_SWAP_CHAIN_DESC1 sd = {};
-                sd.Width = static_cast<UINT>(rc.right - rc.left);
-                sd.Height = static_cast<UINT>(rc.bottom - rc.top);
-                sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-                sd.SampleDesc.Count = 1;
-                sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-                sd.BufferCount = 2;
-                sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-                sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-
-                IDXGISwapChain1* sc1 = nullptr;
-                if (sd.Width > 0 && sd.Height > 0 &&
-                    SUCCEEDED(factory->CreateSwapChainForComposition(
-                        g_pd3dDevice, &sd, nullptr, &sc1))) {
-                    SetWindowLongPtrW(hWnd, GWL_EXSTYLE,
-                                      GetWindowLongPtrW(hWnd, GWL_EXSTYLE) |
-                                          WS_EX_NOREDIRECTIONBITMAP);
-                    g_pSwapChain = sc1;
-                    sc1->QueryInterface(__uuidof(IDXGISwapChain2),
-                                        (void**)&g_pSwapChain2);
-                    g_composition = true;
-                }
-            }
-            if (dxgi_dev) dxgi_dev->Release();
-            if (adapter) adapter->Release();
-            if (factory) factory->Release();
-        }
-    }
-
-    // Fallback path: classic BLT swapchain (opaque window, same layout).
-    if (!g_composition) {
-        DXGI_SWAP_CHAIN_DESC sd = {};
-        sd.BufferCount = 2;
-        sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        sd.OutputWindow = hWnd;
-        sd.SampleDesc.Count = 1;
-        sd.Windowed = TRUE;
-        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
-        const D3D_FEATURE_LEVEL levels[1] = {D3D_FEATURE_LEVEL_11_0};
-        HRESULT hr = D3D11CreateDeviceAndSwapChain(
-            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+    const D3D_FEATURE_LEVEL levels[1] = {D3D_FEATURE_LEVEL_11_0};
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+        D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice, &feature_level,
+        &g_pd3dDeviceContext);
+    if (FAILED(hr)) {
+        // Software render fallback: the GUI must open even on machines with
+        // broken/remote-display graphics drivers.
+        char hrbuf[16];
+        snprintf(hrbuf, sizeof(hrbuf), "0x%08X", static_cast<unsigned>(hr));
+        Console::Warn(std::string("GPU device failed (hr=") + hrbuf +
+                      ") — retrying with WARP");
+        hr = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 1,
             D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice,
             &feature_level, &g_pd3dDeviceContext);
-        if (FAILED(hr)) return false;
+    }
+    if (FAILED(hr) || !g_pSwapChain || !g_pd3dDevice) {
+        char hrbuf[16];
+        snprintf(hrbuf, sizeof(hrbuf), "0x%08X", static_cast<unsigned>(hr));
+        Console::Error(std::string("D3D11 init failed (hr=") + hrbuf + ")");
+        return false;
     }
 
     CreateRenderTarget();
-    return true;
+    return g_mainRenderTargetView != nullptr;
 }
 
 void CleanupDeviceD3D() {
     CleanupRenderTarget();
-    if (g_pSwapChain2) { g_pSwapChain2->Release(); g_pSwapChain2 = nullptr; }
     if (g_pSwapChain) { g_pSwapChain->Release(); g_pSwapChain = nullptr; }
     if (g_pd3dDeviceContext) { g_pd3dDeviceContext->Release(); g_pd3dDeviceContext = nullptr; }
     if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
-    g_composition = false;
 }
 
 void CreateRenderTarget() {
+    if (!g_pSwapChain) return;
     ID3D11Texture2D* back_buffer = nullptr;
     g_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D),
                             reinterpret_cast<LPVOID*>(&back_buffer));
-    if (back_buffer) {
+    if (back_buffer && g_pd3dDevice) {
         g_pd3dDevice->CreateRenderTargetView(back_buffer, nullptr,
                                              &g_mainRenderTargetView);
         back_buffer->Release();
@@ -294,11 +240,15 @@ std::atomic<bool> g_injecting{false};
 DWORD g_injected_pid = 0;
 bool g_admin = false;
 
-std::string g_editor;
+std::string g_editor;  // kept in sync for scripts-tab handoff
 std::string g_active_script = "script.lua";
 std::vector<std::string> g_scripts;
 bool g_autoscroll = true;
 bool g_auto_inject = false;
+
+// Lua code editor (ImGuiColorTextEdit): line numbers, syntax highlighting,
+// undo stack, bracket matching.
+TextEditor g_text_editor;
 
 constexpr const wchar_t* kTargetProcess = L"RobloxPlayerBeta.exe";
 
@@ -463,29 +413,20 @@ void ApplyAppTheme() {
     s.GrabMinSize = 8.0f;
     s.SeparatorTextBorderSize = 2.0f;
 
-    const ImVec4 base(0.043f, 0.049f, 0.063f, 1.0f);
     const ImVec4 text(0.90f, 0.91f, 0.94f, 1.0f);
     const ImVec4 dim(0.50f, 0.53f, 0.60f, 1.0f);
-    const ImVec4 accent(0.545f, 0.486f, 1.0f, 1.0f);        // #8B7CFF
-    const ImVec4 accentHi(0.62f, 0.56f, 1.0f, 1.0f);
-    const ImVec4 accentLo(0.44f, 0.38f, 0.92f, 1.0f);
+    const ImVec4 accent(0.20f, 0.47f, 0.94f, 1.0f);         // #3378F0 electric blue
+    const ImVec4 accentHi(0.28f, 0.56f, 1.0f, 1.0f);
+    const ImVec4 accentLo(0.14f, 0.36f, 0.82f, 1.0f);
     const ImVec4 glass(1.0f, 1.0f, 1.0f, 0.045f);
     const ImVec4 glassHi(1.0f, 1.0f, 1.0f, 0.08f);
     const ImVec4 glassHi2(1.0f, 1.0f, 1.0f, 0.12f);
     const ImVec4 line(1.0f, 1.0f, 1.0f, 0.10f);
-    const ImVec4 green(0.20f, 0.72f, 0.45f, 1.0f);
-    const ImVec4 red(0.87f, 0.32f, 0.28f, 1.0f);
-    const ImVec4 amber(0.90f, 0.62f, 0.16f, 1.0f);
-    (void)base; (void)green; (void)red; (void)amber;
 
     ImVec4* c = s.Colors;
     c[ImGuiCol_Text]                 = text;
     c[ImGuiCol_TextDisabled]         = dim;
-    // On the composition (glass) path the backdrop shows through, so the
-    // main window tint stays light; the opaque fallback just clamps it.
-    c[ImGuiCol_WindowBg]             = g_composition
-                                           ? ImVec4(0.043f, 0.049f, 0.063f, 0.55f)
-                                           : ImVec4(0.043f, 0.049f, 0.063f, 0.90f);
+    c[ImGuiCol_WindowBg]             = ImVec4(0.016f, 0.024f, 0.043f, 1.0f);  // #040B0B near-black navy
     c[ImGuiCol_ChildBg]              = glass;
     c[ImGuiCol_PopupBg]              = ImVec4(0.07f, 0.08f, 0.10f, 0.97f);
     c[ImGuiCol_Border]               = line;
@@ -545,11 +486,11 @@ void GlowBlob(ImDrawList* dl, const ImVec2& center, float radius,
     }
 }
 
-// Accent "primary" pill button.
+// Accent "primary" pill button (electric blue).
 bool PrimaryButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.545f, 0.486f, 1.0f, 0.92f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.62f, 0.56f, 1.0f, 0.96f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.44f, 0.38f, 0.92f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.47f, 0.94f, 0.92f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.28f, 0.56f, 1.0f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.36f, 0.82f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
     bool pressed = ImGui::Button(label, size);
     ImGui::PopStyleColor(4);
@@ -586,10 +527,10 @@ bool RailItem(const char* label, bool active, float width) {
     bool hovered = ImGui::IsItemHovered();
     if (active) {
         dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
-                                     ImVec4(0.545f, 0.486f, 1.0f, 0.30f)), 10.0f);
+                                     ImVec4(0.20f, 0.47f, 0.94f, 0.30f)), 10.0f);
         dl->AddRectFilled(ImVec2(a.x, a.y + 4), ImVec2(a.x + 3, b.y - 4),
                           ImGui::ColorConvertFloat4ToU32(
-                              ImVec4(0.62f, 0.56f, 1.0f, 1.0f)), 2.0f);
+                              ImVec4(0.28f, 0.56f, 1.0f, 1.0f)), 2.0f);
     } else if (hovered) {
         dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(
                                      ImVec4(1, 1, 1, 0.07f)), 10.0f);
@@ -597,7 +538,7 @@ bool RailItem(const char* label, bool active, float width) {
 
     // Dot + label, vertically centered
     ImU32 dot = ImGui::ColorConvertFloat4ToU32(
-        active ? ImVec4(0.62f, 0.56f, 1.0f, 1.0f)
+        active ? ImVec4(0.28f, 0.56f, 1.0f, 1.0f)
                : (hovered ? ImVec4(1, 1, 1, 0.9f) : ImVec4(0.50f, 0.53f, 0.60f, 0.8f)));
     dl->AddCircleFilled(ImVec2(a.x + 20.0f, (a.y + b.y) * 0.5f), 3.5f, dot, 16);
     ImGui::SetCursorScreenPos(ImVec2(a.x + 34.0f, a.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f));
@@ -713,46 +654,54 @@ ImGui::Spacing();
     ImGui::PopStyleColor();
 }
 
+void SaveActiveScript() {
+    std::string src = g_text_editor.GetText();
+    if (WriteScriptFile(g_active_script, src)) {
+        Console::Info("Saved scripts/" + g_active_script);
+        RefreshScripts();
+    } else {
+        Console::Error("Save failed for scripts/" + g_active_script);
+    }
+}
+
 void RenderEditorTab() {
     // Toolbar
     if (PrimaryButton("Execute", ImVec2(104, 30))) {
-        if (!g_editor.empty()) ExecuteFromHost(g_editor, g_active_script);
+        std::string src = g_text_editor.GetText();
+        if (!src.empty()) ExecuteFromHost(src, g_active_script);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Save", ImVec2(90, 32))) {
-        if (WriteScriptFile(g_active_script, g_editor)) {
-            Console::Info("Saved scripts/" + g_active_script);
-            RefreshScripts();
-        } else {
-            Console::Error("Save failed for scripts/" + g_active_script);
-        }
-    }
+    if (ImGui::Button("Save", ImVec2(84, 30))) SaveActiveScript();
     ImGui::SameLine();
-    if (ImGui::Button("New", ImVec2(90, 32))) {
-        g_editor.clear();
+    if (ImGui::Button("New", ImVec2(70, 30))) {
+        g_text_editor.SetText("-- new script\n");
         g_active_script = "script.lua";
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear editor", ImVec2(110, 32))) g_editor.clear();
-
-    ImGui::SameLine();
-    float name_w = 260.0f;
-    ImGui::SetNextItemWidth(name_w);
+    ImGui::SetNextItemWidth(240.0f);
     ImGui::InputText("##scriptname", &g_active_script);
     ImGui::SameLine();
-    ImGui::TextDisabled("%d chars", static_cast<int>(g_editor.size()));
-
-    ImGui::Spacing();
-    ImGui::InputTextMultiline("##source", &g_editor,
-                              ImVec2(-1, -ImGui::GetFrameHeightWithSpacing() - 6),
-                              ImGuiInputTextFlags_AllowTabInput);
-    ImGui::TextDisabled("Ctrl+Enter executes — scripts live in %s",
+    if (g_text_editor.IsTextChanged()) {
+        ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f), "unsaved changes");
+    } else {
+        ImGui::TextDisabled("saved");
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("Ctrl+S save  |  Ctrl+Enter execute  |  %s",
                         ScriptsDir().string().c_str());
 
-    // Ctrl+Enter shortcut
-    if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_Enter) &&
-        !g_editor.empty()) {
-        ExecuteFromHost(g_editor, g_active_script);
+    ImGui::Spacing();
+    if (g_font_mono) ImGui::PushFont(g_font_mono);
+    g_text_editor.Render("##source", ImVec2(-1, 0));
+    if (g_font_mono) ImGui::PopFont();
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+        if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+            std::string src = g_text_editor.GetText();
+            if (!src.empty()) ExecuteFromHost(src, g_active_script);
+        }
+        if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && ImGui::IsKeyPressed(ImGuiKey_S)) {
+            SaveActiveScript();
+        }
     }
 }
 
@@ -788,7 +737,7 @@ void RenderScriptsTab() {
         if (ImGui::Button("Load into editor")) {
             auto content = ReadScriptFile(name);
             if (content) {
-                g_editor = *content;
+                g_text_editor.SetText(*content);
                 g_active_script = name;
                 Console::Info("Loaded scripts/" + name);
             } else {
@@ -828,7 +777,7 @@ void RenderScriptsTab() {
             if (WriteScriptFile(n, "-- new script\n")) {
                 Console::Info("Created scripts/" + n);
                 RefreshScripts();
-                g_editor = "-- new script\n";
+                g_text_editor.SetText("-- new script\n");
                 g_active_script = n;
                 new_name[0] = '\0';
             }
@@ -963,12 +912,29 @@ void RenderSettingsTab() {
 
 // Persistent run log — the post-mortem record when something "just doesn't
 // work" (injection failures, pattern breaks). Written even when the in-app
-// console is closed.
+// console is closed. Mutex-guarded: host + IPC threads log concurrently.
 std::ofstream g_log_file;
+std::mutex g_log_file_mu;
 void FileLogSink(const std::string& tag, const std::string& line) {
     if (!g_log_file.is_open()) return;
+    std::lock_guard<std::mutex> lock(g_log_file_mu);
     g_log_file << (tag.empty() ? "[ ] " : tag + " ") << line << '\n';
     g_log_file.flush();
+}
+
+// Last-resort crash record: an unhandled exception in ANY thread lands here,
+// so a "the EXE just closes" report still leaves evidence in log.txt.
+LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {
+    if (g_log_file.is_open()) {
+        std::lock_guard<std::mutex> lock(g_log_file_mu);
+        g_log_file << "[-] CRASH: unhandled exception 0x" << std::hex
+                   << (info && info->ExceptionRecord
+                           ? info->ExceptionRecord->ExceptionCode
+                           : 0)
+                   << std::dec << " — please report this line\n";
+        g_log_file.flush();
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 template <typename Mutex>
@@ -986,6 +952,7 @@ class ConsoleSpdlogSink : public spdlog::sinks::base_sink<Mutex> {protected:
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDPIAware();
+    SetUnhandledExceptionFilter(CrashFilter);
 
     Config::Load();
     g_admin = IsAdmin();
@@ -1033,13 +1000,22 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"RobRush",
                              WS_OVERLAPPEDWINDOW, x, y, win_w, win_h, nullptr,
                              nullptr, wc.hInstance, nullptr);
-    if (!g_hwnd) return 1;
+    if (!g_hwnd) {
+        MessageBoxW(nullptr, L"Failed to create the main window.",
+                    L"RobRush", MB_OK | MB_ICONERROR);
+        return 1;
+    }
 
-    EnableGlassWindow(g_hwnd);  // dark mode + acrylic system backdrop
+    EnableGlassWindow(g_hwnd);  // dark titlebar
 
     if (!CreateDeviceD3D(g_hwnd)) {
         CleanupDeviceD3D();
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        MessageBoxW(nullptr,
+                    L"Direct3D 11 initialization failed.\n"
+                    L"Update your graphics driver, or check the log at\n"
+                    L"%APPDATA%\\RobRush\\log.txt for details.",
+                    L"RobRush", MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -1076,6 +1052,14 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     ImGui_ImplWin32_Init(g_hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
+    // Lua editor: language definition + starter script.
+    g_text_editor.SetLanguageDefinition(TextEditor::LanguageDefinition::Lua());
+    g_text_editor.SetText(
+        "-- RobRush — Luau script editor\n"
+        "-- Execute: button or Ctrl+Enter   Save: button or Ctrl+S\n"
+        "-- Scripts live in %APPDATA%\\RobRush\\workspace\\scripts\n\n"
+        "print(\"hello from RobRush!\")\n");
+
     auto last_frame = std::chrono::steady_clock::now();
 
     MSG msg = {};
@@ -1096,16 +1080,16 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        // Glass backdrop: soft glow blobs behind the (translucent) main window.
+        // Glass backdrop: soft glow blobs painted inside the opaque window.
         {
             ImDrawList* bg = ImGui::GetBackgroundDrawList();
             ImVec2 vp = ImGui::GetMainViewport()->Size;
-            GlowBlob(bg, ImVec2(vp.x * 0.85f, vp.y * 0.08f), 420.0f,
-                     ImVec4(0.545f, 0.486f, 1.0f, 0.16f), 8);
-            GlowBlob(bg, ImVec2(vp.x * 0.10f, vp.y * 0.90f), 380.0f,
-                     ImVec4(0.15f, 0.75f, 0.70f, 0.12f), 8);
-            GlowBlob(bg, ImVec2(vp.x * 0.48f, vp.y * 0.38f), 240.0f,
-                     ImVec4(0.90f, 0.30f, 0.70f, 0.08f), 7);
+            GlowBlob(bg, ImVec2(vp.x * 0.85f, vp.y * 0.06f), 430.0f,
+                     ImVec4(0.20f, 0.47f, 0.94f, 0.17f), 8);
+            GlowBlob(bg, ImVec2(vp.x * 0.08f, vp.y * 0.94f), 400.0f,
+                     ImVec4(0.10f, 0.65f, 0.90f, 0.13f), 8);
+            GlowBlob(bg, ImVec2(vp.x * 0.48f, vp.y * 0.40f), 260.0f,
+                     ImVec4(0.55f, 0.25f, 0.90f, 0.07f), 7);
         }
 
         ImGuiViewport* viewport = ImGui::GetMainViewport();

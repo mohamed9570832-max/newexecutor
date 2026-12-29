@@ -119,6 +119,7 @@ target_link_libraries(RobRushCore PRIVATE
 # ---------------------------------------------------------------------------
 set(ROBRUSH_EXE_SOURCES
     src/app/main.cpp
+    src/thirdparty/TextEdit/TextEditor.cpp
     src/injector/injector.cpp
     src/injector/process.cpp
     src/injector/syscall.cpp
@@ -135,7 +136,10 @@ set_target_properties(RobRush PROPERTIES
     OUTPUT_NAME "RobRush"
     WIN32_EXECUTABLE TRUE
 )
-target_include_directories(RobRush PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(RobRush PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/thirdparty/TextEdit
+)
 
 target_compile_definitions(RobRush PRIVATE
     WIN32_LEAN_AND_MEAN
