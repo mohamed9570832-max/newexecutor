@@ -51,6 +51,94 @@ NK_API void nk_d3d11_shutdown(void);
 #define COBJMACROS
 #include <d3d11.h>
 
+/* The upstream Nuklear D3D11 backend was written for the C demo and calls
+   COM methods through the ID3D11DeviceContext_*/ID3D11Device_* macros that
+   <d3d11.h> emits under COBJMACROS in C mode. In C++ those macros are not
+   emitted (COM methods are called as members), so when they are absent
+   define them here, forwarding to the corresponding COM method. Each is
+   guarded with #ifndef so it never conflicts if a header already defines it. */
+#ifndef ID3D11DeviceContext_IASetInputLayout
+#define ID3D11DeviceContext_IASetInputLayout(c, ...) (c)->IASetInputLayout(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_IASetVertexBuffers
+#define ID3D11DeviceContext_IASetVertexBuffers(c, ...) (c)->IASetVertexBuffers(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_IASetIndexBuffer
+#define ID3D11DeviceContext_IASetIndexBuffer(c, ...) (c)->IASetIndexBuffer(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_IASetPrimitiveTopology
+#define ID3D11DeviceContext_IASetPrimitiveTopology(c, ...) (c)->IASetPrimitiveTopology(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_VSSetShader
+#define ID3D11DeviceContext_VSSetShader(c, ...) (c)->VSSetShader(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_VSSetConstantBuffers
+#define ID3D11DeviceContext_VSSetConstantBuffers(c, ...) (c)->VSSetConstantBuffers(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_PSSetShader
+#define ID3D11DeviceContext_PSSetShader(c, ...) (c)->PSSetShader(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_PSSetSamplers
+#define ID3D11DeviceContext_PSSetSamplers(c, ...) (c)->PSSetSamplers(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_OMSetBlendState
+#define ID3D11DeviceContext_OMSetBlendState(c, ...) (c)->OMSetBlendState(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_RSSetState
+#define ID3D11DeviceContext_RSSetState(c, ...) (c)->RSSetState(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_RSSetViewports
+#define ID3D11DeviceContext_RSSetViewports(c, ...) (c)->RSSetViewports(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_Map
+#define ID3D11DeviceContext_Map(c, ...) (c)->Map(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_Unmap
+#define ID3D11DeviceContext_Unmap(c, ...) (c)->Unmap(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_PSSetShaderResources
+#define ID3D11DeviceContext_PSSetShaderResources(c, ...) (c)->PSSetShaderResources(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_RSSetScissorRects
+#define ID3D11DeviceContext_RSSetScissorRects(c, ...) (c)->RSSetScissorRects(__VA_ARGS__)
+#endif
+#ifndef ID3D11DeviceContext_DrawIndexed
+#define ID3D11DeviceContext_DrawIndexed(c, ...) (c)->DrawIndexed(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_AddRef
+#define ID3D11Device_AddRef(d, ...) (d)->AddRef(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_Release
+#define ID3D11Device_Release(d, ...) (d)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateRasterizerState
+#define ID3D11Device_CreateRasterizerState(d, ...) (d)->CreateRasterizerState(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateVertexShader
+#define ID3D11Device_CreateVertexShader(d, ...) (d)->CreateVertexShader(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateInputLayout
+#define ID3D11Device_CreateInputLayout(d, ...) (d)->CreateInputLayout(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateBuffer
+#define ID3D11Device_CreateBuffer(d, ...) (d)->CreateBuffer(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreatePixelShader
+#define ID3D11Device_CreatePixelShader(d, ...) (d)->CreatePixelShader(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateBlendState
+#define ID3D11Device_CreateBlendState(d, ...) (d)->CreateBlendState(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateSamplerState
+#define ID3D11Device_CreateSamplerState(d, ...) (d)->CreateSamplerState(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateShaderResourceView
+#define ID3D11Device_CreateShaderResourceView(d, ...) (d)->CreateShaderResourceView(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateTexture
+#define ID3D11Device_CreateTexture(d, ...) (d)->CreateTexture(__VA_ARGS__)
+#endif
+
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
