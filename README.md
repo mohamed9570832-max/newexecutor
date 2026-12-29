@@ -1,12 +1,12 @@
-# RobRush — Roblox Luau Executor
+# ExoGen — Roblox Luau Executor
 
 ![Version](https://img.shields.io/badge/version-1.2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
-![Build](https://img.shields.io/github/actions/workflow/status/YOU/RobRush/build.yml)
+![Build](https://img.shields.io/github/actions/workflow/status/YOU/ExoGen/build.yml)
 
 > Full internal Roblox executor framework. A modern glassy desktop GUI
-> (`RobRush.exe`, SaaS-style layout + acrylic backdrop) drives a manual-mapped
-> core (`RobRush.dll`) inside the Roblox process over a named-pipe IPC
+> (`ExoGen.exe`, SaaS-style layout + acrylic backdrop) drives a manual-mapped
+> core (`ExoGen.dll`) inside the Roblox process over a named-pipe IPC
 > channel: script editor, scripts browser, live console, offsets diagnostics
 > and settings — all in the EXE. In-game there is an ImGui overlay with the
 > same editor, toggled by a configurable hotkey.
@@ -21,7 +21,7 @@
 
 ## What's in the box
 
-- **RobRush.exe** — the desktop GUI host (this is the main window you use):
+- **ExoGen.exe** — the desktop GUI host (this is the main window you use):
   - **Injector tab** — live Roblox process detection, one-click manual-map
     injection (x64 MASM syscall stub — no `LoadLibrary`, no
     `CreateRemoteThread`), auto-inject when Roblox starts, admin/dll status
@@ -35,11 +35,11 @@
     lists every offset profile on disk (bundled + user dumps), marks the one
     matching the running build, and rescans new dumps without a restart.
   - **Settings tab** — writes the same `config.ini` the core reads.
-- **RobRush.dll** — the in-process core: D3D11 `Present` hook + ImGui overlay
+- **ExoGen.dll** — the in-process core: D3D11 `Present` hook + ImGui overlay
   (editor / scripts / console / offsets / settings / about), `luau_load`
   capture, UNC API surface, and the IPC client that mirrors its console back
   to the EXE and executes scripts sent from the EXE.
-- **IPC** — `\\.\pipe\RobRushIPC`, length-prefixed text frames
+- **IPC** — `\\.\pipe\ExoGenIPC`, length-prefixed text frames
   (`src/ipc/protocol.hpp`): `LOG`, `STATUS`, `OFFSETS`, `EXEC`, `REQOFFSETS`,
   `HELLO`, `PING`. The EXE is the pipe server, the DLL connects and retries in
   the background — the EXE does not have to be open for the core to run.
@@ -50,7 +50,7 @@
 
 ## Dependencies (deliberately minimal)
 
-RobRush pulls **only three vcpkg ports**:
+ExoGen pulls **only three vcpkg ports**:
 
 | Port | Purpose |
 | :--- | :--- |
@@ -68,7 +68,7 @@ RobRush pulls **only three vcpkg ports**:
 ## Architecture
 
 ```
-RobRush/
+ExoGen/
 ├── .github/workflows/
 │   ├── build.yml          CI: CMake + vcpkg + MSVC → zip → release
 │   └── quality.yml        Source metrics
@@ -80,9 +80,9 @@ RobRush/
 ├── scripts/
 │   └── example.lua        shipped sample script
 ├── src/
-│   ├── app/               RobRush.exe — the modern desktop GUI
+│   ├── app/               ExoGen.exe — the modern desktop GUI
 │   │   └── main.cpp       WinMain, D3D11+ImGui host, tabs, IPC handler
-│   ├── injector/          RobRush.exe — manual-map engine
+│   ├── injector/          ExoGen.exe — manual-map engine
 │   │   ├── injector.cpp   PE mapping, relocations, imports, entry call
 │   │   ├── process.cpp    Process access, module enumeration
 │   │   ├── syscall.cpp    SSN lookup, typed NT wrappers
@@ -91,8 +91,8 @@ RobRush/
 │   │   ├── protocol.hpp   Pipe name, framing, message kinds (both targets)
 │   │   ├── client.cpp     DLL side: connect, mirror console, run EXEC
 │   │   └── server.cpp     EXE side: accept loop, dispatch to UI
-│   ├── core/              RobRush.dll — the in-process executor
-│   │   ├── dllmain.cpp    DLL_PROCESS_ATTACH → RobRush::Init
+│   ├── core/              ExoGen.dll — the in-process executor
+│   │   ├── dllmain.cpp    DLL_PROCESS_ATTACH → ExoGen::Init
 │   │   ├── core.cpp       Init flow: console → config → IPC → scan → hooks
 │   │   ├── hooks.cpp      MinHook install, D3D11 Present, luau_load capture
 │   │   ├── roblox.cpp     ScriptContext / TaskScheduler / DataModel
@@ -121,8 +121,8 @@ RobRush/
 
 ```
 ┌────────────────────────────┐          ┌──────────────────────────────┐
-│ RobRush.exe (GUI host)     │          │ RobloxPlayerBeta.exe         │
-│  • Win32 window + ImGui    │          │  └─ RobRush.dll (manual map) │
+│ ExoGen.exe (GUI host)     │          │ RobloxPlayerBeta.exe         │
+│  • Win32 window + ImGui    │          │  └─ ExoGen.dll (manual map) │
 │  • pipe SERVER             │◄────────►│      • pipe CLIENT           │
 │  • injector (syscalls)     │   IPC    │      • D3D11 Present hook    │
 │  • editor / console /      │          │      • luau_load capture     │
@@ -159,7 +159,7 @@ the current Roblox build.
 That is how every real executor works: the Luau function signatures never
 change, but the internal Roblox structure layouts do.
 
-**RobRush has zero hardcoded offsets.** The central offsets system
+**ExoGen has zero hardcoded offsets.** The central offsets system
 (`src/core/offsets.cpp`) re-derives everything by pattern scanning at runtime,
 validates every address against the module bounds, caches RVAs per Roblox
 build version, and accepts manual overrides. Every entry that could not be
@@ -169,7 +169,7 @@ full guide and the recipe for calibrating a new build.
 
 **Bundled dump profiles** (`assets/offsets/version-*.txt`) cover exact client
 builds; the core picks the one matching the running install folder
-automatically, and user dumps in `%APPDATA%\RobRush\offsets_profiles\` win
+automatically, and user dumps in `%APPDATA%\ExoGen\offsets_profiles\` win
 over the bundled ones:
 
 | Profile | Offsets | Key values |
@@ -184,14 +184,14 @@ over the bundled ones:
 ### Local (Windows, MSVC 2022)
 
 ```
-git clone https://github.com/YOU/RobRush
-cd RobRush
+git clone https://github.com/YOU/ExoGen
+cd ExoGen
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -A x64
 cmake --build build --config Release
 ```
 
 Dependencies install automatically via vcpkg manifest mode. The build
-produces `RobRush.exe` (GUI host) and `RobRush.dll` (core) — keep them in the
+produces `ExoGen.exe` (GUI host) and `ExoGen.dll` (core) — keep them in the
 same folder.
 
 ### CI (GitHub Actions)
@@ -203,7 +203,7 @@ Push to `main` → workflow builds → artifact uploaded.
 - vcpkg bootstrap (shallow, pinned commit)
 - vcpkg install with VCPKG_CXX_FLAGS=/utf-8
 - cmake configure + build
-- verify outputs (RobRush.exe, RobRush.dll)
+- verify outputs (ExoGen.exe, ExoGen.dll)
 - package zip (+ README + scripts/example.lua)
 - upload artifact
 - (main) create dev prerelease
@@ -212,7 +212,7 @@ Push to `main` → workflow builds → artifact uploaded.
 
 **Download:**
 
-- Every push to `main` → dev prerelease at https://github.com/YOU/RobRush/releases (tag `dev-<run-number>`)
+- Every push to `main` → dev prerelease at https://github.com/YOU/ExoGen/releases (tag `dev-<run-number>`)
 - Tag `v1.1.0` → full release
 - Any CI run → artifact under the run's "Artifacts" section
 
@@ -221,8 +221,8 @@ Push to `main` → workflow builds → artifact uploaded.
 ## Run
 
 1. Start Roblox Player (`RobloxPlayerBeta.exe`) — or let auto-inject catch it.
-2. Run `RobRush.exe` **as Administrator**. The modern window opens.
-3. Open the **Injector** tab → **Inject RobRush.dll**. The status line flips
+2. Run `ExoGen.exe` **as Administrator**. The modern window opens.
+3. Open the **Injector** tab → **Inject ExoGen.dll**. The status line flips
    to `CORE ATTACHED` once the core connects over IPC.
 4. Write Luau in the **Editor** tab and hit **Execute** (or Ctrl+Enter), or
    pick a script from the **Scripts** tab.
@@ -230,9 +230,9 @@ Push to `main` → workflow builds → artifact uploaded.
 6. In-game, the overlay hotkey (default **INSERT**) toggles the same editor
    inside the game.
 
-Settings live in `%APPDATA%\RobRush\config.ini`. Scripts live in
-`%APPDATA%\RobRush\workspace\scripts\`. The offsets cache lives in
-`%APPDATA%\RobRush\offsets\<build-version>.ini` (auto-generated; you can add
+Settings live in `%APPDATA%\ExoGen\config.ini`. Scripts live in
+`%APPDATA%\ExoGen\workspace\scripts\`. The offsets cache lives in
+`%APPDATA%\ExoGen\offsets\<build-version>.ini` (auto-generated; you can add
 manual overrides — format in docs/OFFSETS.md).
 
 ---
@@ -245,10 +245,10 @@ Roblox's Hyperion anti-tamper blocks:
 - Unsignatured DLLs calling system APIs from `.text`
 - Non-whitelisted modules in the target process
 
-RobRush addresses this with:
+ExoGen addresses this with:
 
 1. **Manual mapping** — DLL never appears in `PEB->Ldr`. No filesystem footprint.
-2. **Syscall stub in `.asm`** — direct syscall path that skips user-mode hooks. The `syscall; ret` instruction lives in `RobRush.exe`'s own `.asm`-generated section, not ntdll.
+2. **Syscall stub in `.asm`** — direct syscall path that skips user-mode hooks. The `syscall; ret` instruction lives in `ExoGen.exe`'s own `.asm`-generated section, not ntdll.
 3. **Section permissions** — mapped image is RWX during the write phase, then re-protected per-section (`PAGE_EXECUTE_READ` for .text, `PAGE_READWRITE` for .data) at the end of map.
 4. **Import resolution at map time** — the injector resolves all imports before the entry point runs.
 
@@ -264,10 +264,10 @@ The kernel syscall fingerprint (return address on the stack pointing into our mo
 
 ## Config
 
-`%APPDATA%\RobRush\config.ini` — plain `key=value` text:
+`%APPDATA%\ExoGen\config.ini` — plain `key=value` text:
 
 ```
-# RobRush configuration
+# ExoGen configuration
 overlay_hotkey=45
 editor_font_size=14
 auto_execute_on_attach=0
@@ -291,7 +291,7 @@ directly. Hotkey and folder changes apply on the next injection.
 
 ## IPC protocol
 
-`\\.\pipe\RobRushIPC` — byte-mode duplex named pipe. Frames are
+`\\.\pipe\ExoGenIPC` — byte-mode duplex named pipe. Frames are
 `[uint32 LE length][payload]`; the payload is UTF-8 text
 `COMMAND\tfield\tfield...` (defined in `src/ipc/protocol.hpp`):
 
@@ -313,7 +313,7 @@ and stays fully usable through its own in-game overlay.
 
 ## Disclaimer
 
-RobRush is an educational reverse-engineering project. Using executors
+ExoGen is an educational reverse-engineering project. Using executors
 violates the Roblox Terms of Service and can result in account bans. Use it
 on private/local servers and at your own risk. The authors take no
 responsibility for misuse.

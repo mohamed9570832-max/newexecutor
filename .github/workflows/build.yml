@@ -1,4 +1,4 @@
-name: Build RobRush
+name: Build ExoGen
 
 on:
   push:
@@ -113,19 +113,19 @@ jobs:
       - name: Verify outputs
         shell: pwsh
         run: |
-          $exe = "build/Release/RobRush.exe"
-          $dll = "build/Release/RobRush.dll"
+          $exe = "build/Release/ExoGen.exe"
+          $dll = "build/Release/ExoGen.dll"
           if (-not (Test-Path $exe)) { throw "Missing $exe" }
           if (-not (Test-Path $dll)) { throw "Missing $dll" }
-          Write-Host "RobRush.exe: $((Get-Item $exe).Length) bytes"
-          Write-Host "RobRush.dll: $((Get-Item $dll).Length) bytes"
+          Write-Host "ExoGen.exe: $((Get-Item $exe).Length) bytes"
+          Write-Host "ExoGen.dll: $((Get-Item $dll).Length) bytes"
 
       - name: Stage artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path staging | Out-Null
-          Copy-Item "build/Release/RobRush.exe" staging/
-          Copy-Item "build/Release/RobRush.dll" staging/
+          Copy-Item "build/Release/ExoGen.exe" staging/
+          Copy-Item "build/Release/ExoGen.dll" staging/
           Copy-Item README.md staging/
           New-Item -ItemType Directory -Force -Path staging/scripts | Out-Null
           Copy-Item scripts/example.lua staging/scripts/example.lua
@@ -138,18 +138,18 @@ jobs:
         shell: pwsh
         run: |
           $sha = "${{ github.sha }}".Substring(0, 7)
-          Compress-Archive -Path staging/* -DestinationPath "RobRush-$sha.zip" -Force
-          $hash = (Get-FileHash "RobRush-$sha.zip" -Algorithm SHA256).Hash
-          "$hash  RobRush-$sha.zip" | Out-File -FilePath "SHA256SUMS.txt" -Encoding ascii
-          Write-Host "Verify with: certutil -hashfile RobRush-$sha.zip SHA256"
+          Compress-Archive -Path staging/* -DestinationPath "ExoGen-$sha.zip" -Force
+          $hash = (Get-FileHash "ExoGen-$sha.zip" -Algorithm SHA256).Hash
+          "$hash  ExoGen-$sha.zip" | Out-File -FilePath "SHA256SUMS.txt" -Encoding ascii
+          Write-Host "Verify with: certutil -hashfile ExoGen-$sha.zip SHA256"
           Write-Host "Expected:    $hash"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RobRush-${{ github.sha }}
+          name: ExoGen-${{ github.sha }}
           path: |
-            RobRush-*.zip
+            ExoGen-*.zip
             SHA256SUMS.txt
           retention-days: 60
 
@@ -166,15 +166,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: RobRush ${{ github.ref_name }}
+          name: ExoGen ${{ github.ref_name }}
           files: |
-            RobRush-*.zip
+            ExoGen-*.zip
             SHA256SUMS.txt
           generate_release_notes: true
           body: |
             **Verify before running:** the `SHA256SUMS.txt` in this release
             contains the official hash of the zip. Check with
-            `certutil -hashfile RobRush-*.zip SHA256`. Windows/AV heuristic
+            `certutil -hashfile ExoGen-*.zip SHA256`. Windows/AV heuristic
             flags are expected for an unsigned executor — see
             docs/TRUST.md in the zip.
         env:
@@ -185,9 +185,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: dev-${{ github.run_number }}
-          name: RobRush dev build #${{ github.run_number }}
+          name: ExoGen dev build #${{ github.run_number }}
           files: |
-            RobRush-*.zip
+            ExoGen-*.zip
             SHA256SUMS.txt
           prerelease: true
           body: |

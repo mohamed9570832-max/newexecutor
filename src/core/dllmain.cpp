@@ -1,4 +1,4 @@
-// RobRush.dll — DllMain.
+// ExoGen.dll — DllMain.
 //
 // On DLL_PROCESS_ATTACH we spawn a detached thread that runs the full init
 // sequence. In debug builds a MessageBox confirms that DllMain actually ran;
@@ -16,18 +16,18 @@
 
 #include <thread>
 
-namespace RobRush { void Init(); }
+namespace ExoGen { void Init(); }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
 #ifdef _DEBUG
         MessageBoxW(nullptr,
-                    L"RobRush DllMain executed!\n\nThe DLL was successfully injected.\nIf the GUI does not appear, the problem is in the hooks.",
-                    L"RobRush — DLL Loaded",
+                    L"ExoGen DllMain executed!\n\nThe DLL was successfully injected.\nIf the GUI does not appear, the problem is in the hooks.",
+                    L"ExoGen — DLL Loaded",
                     MB_OK | MB_ICONINFORMATION);
 #endif
-        std::thread(RobRush::Init).detach();
+        std::thread(ExoGen::Init).detach();
     }
     return TRUE;
 }

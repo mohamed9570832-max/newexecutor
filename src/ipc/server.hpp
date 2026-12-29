@@ -1,6 +1,6 @@
-// IPC server — lives in RobRush.exe (the GUI host).
+// IPC server — lives in ExoGen.exe (the GUI host).
 //
-// Publishes \\.\pipe\RobRushIPC and accepts the injected RobRush.dll as a
+// Publishes \\.\pipe\ExoGenIPC and accepts the injected ExoGen.dll as a
 // client. Messages from the DLL are forwarded to the handler installed by the
 // GUI (called on the server's reader thread — the UI marshals as needed).
 

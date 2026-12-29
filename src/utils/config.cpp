@@ -1,6 +1,6 @@
 // Config — simple key=value format, no external JSON dependency.
 //
-// File: %APPDATA%\RobRush\config.ini
+// File: %APPDATA%\ExoGen\config.ini
 //
 // Format:
 //   # comment
@@ -34,10 +34,10 @@ std::filesystem::path ConfigDir() {
     _wdupenv_s(&appdata, &len, L"APPDATA");
     std::filesystem::path root;
     if (appdata) {
-        root = std::filesystem::path(appdata) / "RobRush";
+        root = std::filesystem::path(appdata) / "ExoGen";
         free(appdata);
     } else {
-        root = std::filesystem::temp_directory_path() / "RobRush";
+        root = std::filesystem::temp_directory_path() / "ExoGen";
     }
     std::error_code ec;
     std::filesystem::create_directories(root, ec);
@@ -141,7 +141,7 @@ bool Save() {
         std::ofstream f(path, std::ios::trunc);
         if (!f) return false;
 
-        f << "# RobRush configuration\n";
+        f << "# ExoGen configuration\n";
         f << "overlay_hotkey=" << g_settings.overlay_hotkey << "\n";
         f << "editor_font_size=" << g_settings.editor_font_size << "\n";
         f << "auto_execute_on_attach=" << (g_settings.auto_execute_on_attach ? 1 : 0) << "\n";

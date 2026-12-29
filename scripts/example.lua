@@ -1,15 +1,15 @@
--- RobRush example script — demonstrates the available UNC surface.
+-- ExoGen example script — demonstrates the available UNC surface.
 -- Execute it from the EXE Editor/Scripts tab (Ctrl+Enter) or the in-game
 -- overlay editor. Everything here is game-independent.
 
-print("[example] hello from RobRush!")
+print("[example] hello from ExoGen!")
 warn("[example] warnings look like this")
 
 -- Identity / environment checks --------------------------------------------
 print("[example] identity:", getidentity and getidentity() or "n/a")
 
--- Filesystem (sandboxed to %APPDATA%\RobRush\workspace) ----------------------
-writefile("example/hello.txt", "written by RobRush example\n")
+-- Filesystem (sandboxed to %APPDATA%\ExoGen\workspace) ----------------------
+writefile("example/hello.txt", "written by ExoGen example\n")
 if readfile("example/hello.txt") then
     print("[example] readfile round-trip OK:", readfile("example/hello.txt"))
 end

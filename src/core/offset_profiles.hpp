@@ -2,7 +2,7 @@
 
 // Offset profiles — version-matched offset dumps (rbxoffsets format).
 //
-// RobRush derives offsets by pattern scanning at runtime; when a Roblox push
+// ExoGen derives offsets by pattern scanning at runtime; when a Roblox push
 // breaks a pattern, a dumped profile for the exact client build fills the gap
 // automatically.
 //
@@ -15,7 +15,7 @@
 //
 // Profiles are loaded from (later wins):
 //   1. <exe dir>\assets\offsets\*.txt          (bundled with the release)
-//   2. %APPDATA%\RobRush\offsets_profiles\*.txt (drop any new dump here)
+//   2. %APPDATA%\ExoGen\offsets_profiles\*.txt (drop any new dump here)
 //
 // The running build is matched by its install folder name (the Roblox client
 // lives in ...\Roblox\Versions\version-<hash>\RobloxPlayerBeta.exe — the

@@ -1,4 +1,4 @@
-// IPC server implementation (RobRush.exe side). See server.hpp + protocol.hpp.
+// IPC server implementation (ExoGen.exe side). See server.hpp + protocol.hpp.
 
 #include "ipc/server.hpp"
 

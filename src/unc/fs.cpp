@@ -23,10 +23,10 @@ std::filesystem::path Workspace() {
     _wdupenv_s(&appdata, &len, L"APPDATA");
     std::filesystem::path root;
     if (appdata) {
-        root = std::filesystem::path(appdata) / "RobRush" / "workspace";
+        root = std::filesystem::path(appdata) / "ExoGen" / "workspace";
         free(appdata);
     } else {
-        root = std::filesystem::temp_directory_path() / "RobRush" / "workspace";
+        root = std::filesystem::temp_directory_path() / "ExoGen" / "workspace";
     }
     EnsureDir(root);
     return root;
@@ -46,8 +46,8 @@ std::optional<std::filesystem::path> Resolve(const std::string& user_path) {
     auto cand_str = canonical.string();
     if (cand_str.size() < root_str.size()) return std::nullopt;
     if (cand_str.compare(0, root_str.size(), root_str) != 0) return std::nullopt;
-    // Reject siblings of the workspace root (e.g. "/RobRushX" must not match
-    // "/RobRush"). The char right after the matched prefix must be a separator
+    // Reject siblings of the workspace root (e.g. "/ExoGenX" must not match
+    // "/ExoGen"). The char right after the matched prefix must be a separator
     // or the end of the string.
     if (cand_str.size() > root_str.size() && cand_str[root_str.size()] != '/') {
         return std::nullopt;

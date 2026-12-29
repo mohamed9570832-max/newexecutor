@@ -1,4 +1,4 @@
-; RobRush direct syscall stub — MASM, x64 only.
+; ExoGen direct syscall stub — MASM, x64 only.
 ;
 ; Windows x64 syscall ABI:
 ;   arg1 = r10 (moved from rcx by the stub)
@@ -21,13 +21,13 @@
 
 .code
 
-public RobRushSyscallDirect
+public ExoGenSyscallDirect
 
-RobRushSyscallDirect proc
+ExoGenSyscallDirect proc
     mov     r10, rcx
     mov     eax, dword ptr [rsp+60h]
     syscall
     ret
-RobRushSyscallDirect endp
+ExoGenSyscallDirect endp
 
 end

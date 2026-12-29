@@ -473,17 +473,34 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                  info.size_of_image, info.preferred_base);
 
     // Phase 1: Allocate remote memory.
-    // One extra page after the image holds the entry stub (Phase 7).
+    //
+    // The image itself is allocated RW only. A single small scratch page is
+    // allocated RWX separately to hold the TLS/entry stubs. This keeps the
+    // RWX footprint to one page instead of the whole mapped image — a large
+    // RWX region is a strong Windows Defender / EDR heuristic and is the
+    // main reason injection gets flagged and the target is killed.
     PVOID remote_base = nullptr;
-    SIZE_T region_size = info.size_of_image + 0x1000;
+    SIZE_T region_size = info.size_of_image;
     NTSTATUS status = Syscall::NtAllocateVirtualMemory(
         hProcess, &remote_base, 0, &region_size,
-        MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (status != 0 || !remote_base) {
         spdlog::error("NtAllocateVirtualMemory failed: 0x{:x}", status);
         return false;
     }
-    spdlog::info("Allocated at 0x{:p}", remote_base);
+    spdlog::info("Allocated image at 0x{:p}", remote_base);
+
+    // Scratch page for the TLS-callback and entry stubs (needs execute).
+    PVOID stub_region = nullptr;
+    SIZE_T stub_size = 0x1000;
+    status = Syscall::NtAllocateVirtualMemory(
+        hProcess, &stub_region, 0, &stub_size,
+        MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (status != 0 || !stub_region) {
+        spdlog::error("Stub scratch allocation failed: 0x{:x}", status);
+        return false;
+    }
+    spdlog::info("Allocated stub scratch at 0x{:p}", stub_region);
 
     // Phase 2: Copy PE headers
     SIZE_T written = 0;
@@ -766,6 +783,30 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
         }
     }
 
+    // Phase 6: Reprotect sections to their proper protections BEFORE running
+    // TLS callbacks and the entry point. The image was allocated RW; code
+    // sections must be executable for the TLS callbacks (which call into CRT
+    // code inside the image) and for the entry point. This also removes the
+    // large RWX footprint that triggers Defender/EDR heuristics.
+    for (WORD i = 0; i < info.nt->FileHeader.NumberOfSections; ++i) {
+        const auto& s = info.sections[i];
+        DWORD prot = PAGE_READONLY;
+        if (s.Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+            prot = (s.Characteristics & IMAGE_SCN_MEM_WRITE)
+                ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
+        } else if (s.Characteristics & IMAGE_SCN_MEM_WRITE) {
+            prot = PAGE_READWRITE;
+        } else if (s.Characteristics & IMAGE_SCN_MEM_READ) {
+            prot = PAGE_READONLY;
+        }
+
+        auto dst = reinterpret_cast<uint8_t*>(remote_base) + s.VirtualAddress;
+        SIZE_T sz = s.Misc.VirtualSize;
+        ULONG old = 0;
+        Syscall::NtProtectVirtualMemory(hProcess, reinterpret_cast<PVOID*>(&dst), &sz, prot, &old);
+    }
+    spdlog::info("Sections reprotected");
+
     // Phase 5c: Invoke TLS callbacks (DLL_PROCESS_ATTACH) for the manually
     // mapped image. The Windows loader normally does this before DllMain; a
     // reflective mapper must do it explicitly or TLS-using CRT code can fail.
@@ -806,16 +847,19 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                         }
 
                         if (!cb_rvas.empty()) {
-                            // Allocate a scratch area large enough for one stub
-                            // per callback. Each stub calls one TLS callback
-                            // with (hModule, DLL_PROCESS_ATTACH, nullptr).
-                            SIZE_T area_size = cb_rvas.size() * 0x100;
-                            PVOID tls_scratch = nullptr;
-                            NTSTATUS st = Syscall::NtAllocateVirtualMemory(
-                                hProcess, &tls_scratch, 0, &area_size,
-                                MEM_COMMIT | MEM_RESERVE,
-                                PAGE_EXECUTE_READWRITE);
-                            if (st == 0 && tls_scratch) {
+                            // Use the shared RWX scratch page (stub_region) for the
+                            // per-callback stubs instead of allocating another RWX
+                            // region. One small RWX page is far less likely to trip
+                            // Defender/EDR than a fresh RWX allocation per stage.
+                            // Each stub is spaced 0x100 bytes; the first half of the
+                            // 0x1000 scratch page (0x800) holds up to 8 callbacks,
+                            // leaving the second half for the entry stub (Phase 7).
+                            const size_t kMaxCallbacks = 0x800 / 0x100;
+                            if (cb_rvas.size() > kMaxCallbacks) {
+                                spdlog::warn("TLS callback count ({}) exceeds scratch "
+                                             "capacity; skipping TLS callbacks",
+                                             cb_rvas.size());
+                            } else {
                                 static const uint8_t kMovRcxImm64[] = {0x48, 0xB9};
                                 static const uint8_t kMovRdx1[] = {
                                     0x48, 0xC7, 0xC2, 0x01, 0x00, 0x00, 0x00
@@ -828,6 +872,7 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                                 uint64_t hmod64 =
                                     reinterpret_cast<uint64_t>(remote_base);
 
+                                NTSTATUS st = 0;
                                 for (size_t i = 0; i < cb_rvas.size(); ++i) {
                                     uint64_t cb64 =
                                         reinterpret_cast<uint64_t>(remote_base) +
@@ -849,7 +894,7 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                                     put(kRet, sizeof(kRet));
 
                                     auto stub_addr =
-                                        reinterpret_cast<uint8_t*>(tls_scratch) +
+                                        reinterpret_cast<uint8_t*>(stub_region) +
                                         i * 0x100;
                                     SIZE_T written = 0;
                                     st = Syscall::NtWriteVirtualMemory(
@@ -871,9 +916,6 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                                     }
                                 }
                                 spdlog::info("TLS callbacks invoked");
-                            } else {
-                                spdlog::warn("TLS scratch allocation failed; "
-                                             "skipping TLS callbacks");
                             }
                         }
                     }
@@ -887,7 +929,7 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
     // is logged but does not abort injection.
     {
         auto fname = dll_path.filename().wstring();
-        if (fname.empty()) fname = L"RobRush.dll";
+        if (fname.empty()) fname = L"ExoGen.dll";
         RegisterImageInTarget(hProcess, reinterpret_cast<uintptr_t>(remote_base),
                               info.size_of_image,
                               reinterpret_cast<uintptr_t>(remote_base) +
@@ -895,34 +937,14 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                               fname);
     }
 
-    // Phase 6: Reprotect sections
-    for (WORD i = 0; i < info.nt->FileHeader.NumberOfSections; ++i) {
-        const auto& s = info.sections[i];
-        DWORD prot = PAGE_READONLY;
-        if (s.Characteristics & IMAGE_SCN_MEM_EXECUTE) {
-            prot = (s.Characteristics & IMAGE_SCN_MEM_WRITE)
-                ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
-        } else if (s.Characteristics & IMAGE_SCN_MEM_WRITE) {
-            prot = PAGE_READWRITE;
-        } else if (s.Characteristics & IMAGE_SCN_MEM_READ) {
-            prot = PAGE_READONLY;
-        }
-
-        auto dst = reinterpret_cast<uint8_t*>(remote_base) + s.VirtualAddress;
-        SIZE_T sz = s.Misc.VirtualSize;
-        ULONG old = 0;
-        Syscall::NtProtectVirtualMemory(hProcess, reinterpret_cast<PVOID*>(&dst), &sz, prot, &old);
-    }
-    spdlog::info("Sections reprotected");
-
     // Phase 7: run the entry point on a NEW thread.
     //
     // Hijacking an existing thread by repointing RIP at the entry is fatal:
     // _DllMainCRTStartup eventually returns and pops a bogus return address
     // off the hijacked thread's stack, crashing the host process instantly.
-    // Instead, a small stub is written into a scratch page right after the
-    // image; a fresh thread (NtCreateThreadEx) starts there, calls the entry
-    // with the correct arguments, and terminates itself.
+    // Instead, a small stub is written into the shared RWX scratch page; a
+    // fresh thread (NtCreateThreadEx) starts there, calls the entry with the
+    // correct arguments, and terminates itself.
     if (!info.nt->OptionalHeader.AddressOfEntryPoint) {
         spdlog::error("No entry point");
         return false;
@@ -964,8 +986,9 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
     }
     spdlog::info("kernel32!ExitThread in target: 0x{:X}", exit_thread);
 
-    // Scratch page right after the mapped image (still RWX from allocation).
-    auto stub_addr = reinterpret_cast<uint8_t*>(remote_base) + info.size_of_image;
+    // Entry stub goes in the second half of the shared RWX scratch page
+    // (stub_region + 0x800), well away from the TLS callback stubs.
+    auto stub_addr = reinterpret_cast<uint8_t*>(stub_region) + 0x800;
 
     uint8_t stub[64];
     size_t stub_len = 0;

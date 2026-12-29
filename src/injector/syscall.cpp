@@ -12,7 +12,7 @@
 #endif
 
 // Defined in syscall.asm.
-extern "C" uint64_t RobRushSyscallDirect(
+extern "C" uint64_t ExoGenSyscallDirect(
     void* a1, void* a2, void* a3, void* a4,
     void* a5, void* a6, void* a7, void* a8, void* a9,
     void* a10, void* a11, uint32_t ssn);
@@ -62,7 +62,7 @@ uint64_t Invoke(uint32_t ssn, void* a1, void* a2, void* a3, void* a4,
                 void* a10, void* a11) {
     if (!ssn) return STATUS_UNSUCCESSFUL;
     // Fixed 12-parameter layout: the stub always reads the SSN at [rsp+60h].
-    return RobRushSyscallDirect(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11,
+    return ExoGenSyscallDirect(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11,
                                 ssn);
 }
 

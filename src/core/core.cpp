@@ -10,7 +10,7 @@
 #include <chrono>
 #include <thread>
 
-namespace RobRush {
+namespace ExoGen {
 
 void Init() {
     // Config first: it decides whether the console window is opened at all
@@ -19,7 +19,7 @@ void Init() {
     Config::Load();
     if (Config::Get().enable_console) Console::Allocate();
 
-    Console::Info("RobRush.dll loaded into Roblox");
+    Console::Info("ExoGen.dll loaded into Roblox");
 
     // Mirror console output + take commands from the EXE host (if open).
     IPC::StartClient();
@@ -63,8 +63,8 @@ void Init() {
                       "initialize lazily on the first script execution");
     }
 
-    Console::Info("RobRush core is ready");
+    Console::Info("ExoGen core is ready");
     Console::Info("Use the overlay hotkey (config: overlay_hotkey) to toggle the overlay");
 }
 
-}  // namespace RobRush
+}  // namespace ExoGen
