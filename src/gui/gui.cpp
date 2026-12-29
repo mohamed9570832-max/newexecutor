@@ -158,7 +158,7 @@ void RenderScriptsTab(struct nk_context* ctx) {
     if (nk_group_begin(ctx, "scripts", NK_WINDOW_BORDER)) {
         nk_layout_row_dynamic(ctx, 26, 1);
         for (int i = 0; i < static_cast<int>(g_script_list.size()); ++i) {
-            int sel = (i == selected);
+            nk_bool sel = (i == selected);
             if (nk_selectable_label(ctx, g_script_list[i].c_str(),
                                     NK_TEXT_LEFT, &sel)) selected = i;
         }
@@ -248,9 +248,9 @@ void RenderSettingsTab(struct nk_context* ctx) {
 
     nk_label(ctx, "Settings", NK_TEXT_LEFT);
     nk_layout_row_dynamic(ctx, 8.0f, 1);
-    { int v = cfg.enable_console; nk_checkbox_label(ctx, "Enable console logging", &v); cfg.enable_console = v != 0; }
-    { int v = cfg.auto_execute_on_attach; nk_checkbox_label(ctx, "Auto-execute on attach", &v); cfg.auto_execute_on_attach = v != 0; }
-    { int v = cfg.editor_autosave; nk_checkbox_label(ctx, "Editor autosave", &v); cfg.editor_autosave = v != 0; }
+    { nk_bool v = cfg.enable_console; nk_checkbox_label(ctx, "Enable console logging", &v); cfg.enable_console = v; }
+    { nk_bool v = cfg.auto_execute_on_attach; nk_checkbox_label(ctx, "Auto-execute on attach", &v); cfg.auto_execute_on_attach = v; }
+    { nk_bool v = cfg.editor_autosave; nk_checkbox_label(ctx, "Editor autosave", &v); cfg.editor_autosave = v; }
     nk_layout_row_dynamic(ctx, 0, 1);
     nk_slider_int(ctx, 10, &cfg.editor_font_size, 24, 1);
     nk_layout_row_dynamic(ctx, 0, 1);
