@@ -7,7 +7,7 @@
 # Dumped At       : 23:46 24/12/2026 (GMT)
 # Notes           : This bundled file contains the classes executors need
 #                   most. Drop the FULL dump into
-#                   %APPDATA%\RobRush\offsets_profiles\ to load all entries.
+#                   %APPDATA%\ExoGen\offsets_profiles\ to load all entries.
 #                   FakeDataModel::Pointer is an RVA into the module.
 # =============================================================
 

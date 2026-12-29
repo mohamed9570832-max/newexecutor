@@ -1,6 +1,6 @@
 # Trust & antivirus warnings — read this before panicking
 
-Windows Defender (and other AV engines) may flag the RobRush download as:
+Windows Defender (and other AV engines) may flag the ExoGen download as:
 
 > *"This program is dangerous and executes commands from an attacker"* / `Trojan:Win32/...`
 
@@ -11,7 +11,7 @@ it happens, what is safe, and every option you have.
 
 ## Why the warning appears
 
-RobRush is a Roblox executor. Its job is to:
+ExoGen is a Roblox executor. Its job is to:
 
 1. Open the Roblox process with broad access rights (`OpenProcess`)
 2. Write memory into it and map a DLL there (manual mapping, direct syscalls)
@@ -20,7 +20,7 @@ RobRush is a Roblox executor. Its job is to:
 These three behaviors are **exactly** what classic malware does. Antivirus
 engines cannot tell intent from behavior — a program that injects code into
 another process is flagged by *heuristic/behavioral* signatures regardless of
-what the code actually does. On top of that, RobRush ships **unsigned**
+what the code actually does. On top of that, ExoGen ships **unsigned**
 (no code-signing certificate), so Windows SmartScreen treats any download as
 unverified.
 
@@ -39,7 +39,7 @@ reputation over months.
 
 ---
 
-## How to verify you have the REAL RobRush build
+## How to verify you have the REAL ExoGen build
 
 Every CI build publishes an official checksum next to the zip:
 
@@ -47,15 +47,15 @@ Every CI build publishes an official checksum next to the zip:
 2. In the release, open **`SHA256SUMS.txt`** — it contains the official hash.
 3. In PowerShell, from your Downloads folder:
    ```
-   certutil -hashfile RobRush-<sha>.zip SHA256
+   certutil -hashfile ExoGen-<sha>.zip SHA256
    ```
 4. Compare with `SHA256SUMS.txt`. Match = the zip is byte-for-byte what this
    project's CI produced, untouched.
 
-Never download RobRush from re-uploads, Discord links, or file-sharing sites —
+Never download ExoGen from re-uploads, Discord links, or file-sharing sites —
 those are the ones that actually contain malware.
 
-You can additionally upload `RobRush.exe` / `RobRush.dll` to VirusTotal and
+You can additionally upload `ExoGen.exe` / `ExoGen.dll` to VirusTotal and
 look at the engines: detections will read like `Generic/Suspicious/Heuristic`
 behavior names. A **real** info-stealer is detected with concrete family names
 (RedLine, Lumma, etc.) by nearly all engines.
@@ -72,16 +72,16 @@ behavior names. A **real** info-stealer is detected with concrete family names
 **Windows Defender** quarantined the file:
 
 1. Windows Security → Virus & threat protection → **Protection history**.
-2. Find the RobRush entry → **Actions → Restore**.
+2. Find the ExoGen entry → **Actions → Restore**.
 3. Before re-running, add an exclusion so it is not re-flagged:
    - Virus & threat protection settings → **Exclusions → Add an exclusion**
-   - Select **Folder** and choose the folder you extracted RobRush into.
+   - Select **Folder** and choose the folder you extracted ExoGen into.
 
 **Third-party AV** (Kaspersky, Avast, …): each has an equivalent
 "exclusions/exceptions" list — add the extracted folder, restore the file from
 its quarantine.
 
-> Keep the exclusion scoped to the RobRush folder only. Never exclude
+> Keep the exclusion scoped to the ExoGen folder only. Never exclude
 > system-wide or turn off protection entirely.
 
 ---
@@ -91,7 +91,7 @@ its quarantine.
 Submit the two binaries to the vendor so they whitelist future builds:
 
 - **Microsoft**: https://www.microsoft.com/wdsi/filesubmission
-  (choose "Software developer", sign in, submit `RobRush.exe` + `RobRush.dll`)
+  (choose "Software developer", sign in, submit `ExoGen.exe` + `ExoGen.dll`)
 - **VirusTotal**: after scanning, use "Send to analysis vendors" on the
   detection page.
 
@@ -106,7 +106,7 @@ The only complete cure is a **code-signing certificate**:
 2. Sign at release time — the CI already produces the artifacts, so the
    signing step is one call:
    ```
-   signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f cert.pfx /p <password> RobRush.exe
+   signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f cert.pfx /p <password> ExoGen.exe
    ```
 3. Keep the `.pfx` in GitHub Secrets (never in the repo).
 
@@ -115,14 +115,14 @@ generic-flagging the binaries within a few weeks of reputation building.
 
 ---
 
-## What RobRush does NOT do
+## What ExoGen does NOT do
 
 For the record, the shipped binaries:
 
 - Do **not** connect to any server on their own (HTTP requests only run when a
   *script you execute* calls `http_request`)
 - Do **not** read credentials, browser data, wallets, or files outside the
-  sandboxed workspace `%APPDATA%\RobRush\`
+  sandboxed workspace `%APPDATA%\ExoGen\`
 - Do **not** persist: nothing is written to autostart, services, or scheduled
   tasks; closing Roblox ends the injected core
 - Are built **entirely from the source in this repository** by GitHub Actions —

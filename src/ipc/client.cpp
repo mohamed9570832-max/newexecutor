@@ -1,4 +1,4 @@
-// IPC client implementation (RobRush.dll side). See client.hpp + protocol.hpp.
+// IPC client implementation (ExoGen.dll side). See client.hpp + protocol.hpp.
 
 #include "ipc/client.hpp"
 
@@ -25,8 +25,8 @@
 #include <string>
 #include <thread>
 
-#ifndef ROBRUSH_VERSION
-#define ROBRUSH_VERSION "dev"
+#ifndef EXOGEN_VERSION
+#define EXOGEN_VERSION "dev"
 #endif
 
 namespace IPC {
@@ -193,7 +193,7 @@ void ClientThread() {
             g_connected = true;
         }
 
-        PushOut(std::string(Msg::kHello) + '\t' + ROBRUSH_VERSION);
+        PushOut(std::string(Msg::kHello) + '\t' + EXOGEN_VERSION);
 
         std::thread writer(WriterThread, pipe);
         writer.detach();

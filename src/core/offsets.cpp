@@ -9,7 +9,7 @@
 // Because the main module is ASLR'd on every launch, we never cache absolute
 // addresses: the cache stores RVAs (and raw field offsets), which stay valid
 // for a given build version. If a pattern broke on a new build, you can drop a
-// manual override line into %APPDATA%\RobRush\offsets\<version>.ini and it will
+// manual override line into %APPDATA%\ExoGen\offsets\<version>.ini and it will
 // fill the gap on the next run.
 //
 // Everything that could not be measured is left visibly incomplete (found ==
@@ -96,10 +96,10 @@ std::filesystem::path CacheFile(const std::string& version) {
     _wdupenv_s(&appdata, &len, L"APPDATA");
     std::filesystem::path dir;
     if (appdata) {
-        dir = std::filesystem::path(appdata) / "RobRush" / "offsets";
+        dir = std::filesystem::path(appdata) / "ExoGen" / "offsets";
         free(appdata);
     } else {
-        dir = std::filesystem::temp_directory_path() / "RobRush" / "offsets";
+        dir = std::filesystem::temp_directory_path() / "ExoGen" / "offsets";
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -110,7 +110,7 @@ void SaveCache() {
     try {
         std::ofstream f(CacheFile(g_build), std::ios::trunc);
         if (!f) return;
-        f << "# RobRush offsets cache — keyed by Roblox build version\n";
+        f << "# ExoGen offsets cache — keyed by Roblox build version\n";
         f << "# value is an RVA for functions, a raw offset for field offsets\n";
         for (const auto& e : g_entries) {
             if (!e.found) continue;  // only cache values we actually measured
@@ -259,7 +259,7 @@ bool Scan() {
     }
 
     // --- Version-matched dump profiles (rbxoffsets) ---
-    // The bundled asset + any dump dropped into %APPDATA%\RobRush\offsets_profiles
+    // The bundled asset + any dump dropped into %APPDATA%\ExoGen\offsets_profiles
     // are matched against the running client's install folder (version-<hash>).
     OffsetProfiles::LoadProfiles();
     if (OffsetProfiles::HasActiveProfile()) {

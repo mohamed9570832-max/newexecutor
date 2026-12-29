@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
-project(RobRush VERSION 1.2.0 LANGUAGES CXX)
+project(ExoGen VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "RobRush is Windows-only.")
+    message(FATAL_ERROR "ExoGen is Windows-only.")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -35,8 +35,8 @@ enable_language(ASM_MASM)
 # create them for .asm files either. Pre-create the folder where the .obj
 # will be written so the assembler step succeeds.
 # ---------------------------------------------------------------------------
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/RobRush.dir/Release/src/injector")
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/RobRush.dir/Debug/src/injector")
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ExoGen.dir/Release/src/injector")
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ExoGen.dir/Debug/src/injector")
 
 # ---------------------------------------------------------------------------
 # Dependencies — vcpkg provides these via its CMake toolchain file.
@@ -52,16 +52,16 @@ find_package(spdlog CONFIG REQUIRED)
 # for the executables. Generated from .rc.in templates so the version string
 # stays in ONE place (project VERSION).
 # ---------------------------------------------------------------------------
-set(ROBRUSH_VERSION_RC
+set(EXOGEN_VERSION_RC
     "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
-set(ROBRUSH_ICON_ABS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico")
+set(EXOGEN_ICON_ABS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico")
 configure_file(src/app/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
 configure_file(src/core/core.rc.in "${CMAKE_CURRENT_BINARY_DIR}/core.rc" @ONLY)
 
 # ---------------------------------------------------------------------------
-# RobRush.dll — the injected core
+# ExoGen.dll — the injected core
 # ---------------------------------------------------------------------------
-set(ROBRUSH_CORE_SOURCES
+set(EXOGEN_CORE_SOURCES
     src/core/dllmain.cpp
     src/core/core.cpp
     src/core/hooks.cpp
@@ -84,24 +84,24 @@ set(ROBRUSH_CORE_SOURCES
     "${CMAKE_CURRENT_BINARY_DIR}/core.rc"
 )
 
-add_library(RobRushCore SHARED ${ROBRUSH_CORE_SOURCES})
+add_library(ExoGenCore SHARED ${EXOGEN_CORE_SOURCES})
 
-set_target_properties(RobRushCore PROPERTIES
-    OUTPUT_NAME "RobRush"
+set_target_properties(ExoGenCore PROPERTIES
+    OUTPUT_NAME "ExoGen"
     PREFIX ""
 )
 
-target_include_directories(RobRushCore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(ExoGenCore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-target_compile_definitions(RobRushCore PRIVATE
+target_compile_definitions(ExoGenCore PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE
     _UNICODE
-    ROBRUSH_VERSION="${PROJECT_VERSION}"
+    EXOGEN_VERSION="${PROJECT_VERSION}"
 )
 
-target_link_libraries(RobRushCore PRIVATE
+target_link_libraries(ExoGenCore PRIVATE
     imgui::imgui
     minhook::minhook
     spdlog::spdlog
@@ -115,9 +115,9 @@ target_link_libraries(RobRushCore PRIVATE
 )
 
 # ---------------------------------------------------------------------------
-# RobRush.exe — the desktop GUI host (injector + script editor + IPC server)
+# ExoGen.exe — the desktop GUI host (injector + script editor + IPC server)
 # ---------------------------------------------------------------------------
-set(ROBRUSH_EXE_SOURCES
+set(EXOGEN_EXE_SOURCES
     src/app/main.cpp
     src/thirdparty/TextEdit/TextEditor.cpp
     src/injector/injector.cpp
@@ -131,26 +131,26 @@ set(ROBRUSH_EXE_SOURCES
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
 )
 
-add_executable(RobRush ${ROBRUSH_EXE_SOURCES})
+add_executable(ExoGen ${EXOGEN_EXE_SOURCES})
 
-set_target_properties(RobRush PROPERTIES
-    OUTPUT_NAME "RobRush"
+set_target_properties(ExoGen PROPERTIES
+    OUTPUT_NAME "ExoGen"
     WIN32_EXECUTABLE TRUE
 )
-target_include_directories(RobRush PRIVATE
+target_include_directories(ExoGen PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/thirdparty/TextEdit
 )
 
-target_compile_definitions(RobRush PRIVATE
+target_compile_definitions(ExoGen PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE
     _UNICODE
-    ROBRUSH_VERSION="${PROJECT_VERSION}"
+    EXOGEN_VERSION="${PROJECT_VERSION}"
 )
 
-target_link_libraries(RobRush PRIVATE
+target_link_libraries(ExoGen PRIVATE
     imgui::imgui
     spdlog::spdlog
     d3d11.lib
@@ -162,11 +162,11 @@ target_link_libraries(RobRush PRIVATE
 )
 
 # Require admin.
-target_link_options(RobRush PRIVATE
+target_link_options(ExoGen PRIVATE
     "/MANIFESTUAC:\"level='requireAdministrator' uiAccess='false'\""
 )
 
-install(TARGETS RobRush RobRushCore
+install(TARGETS ExoGen ExoGenCore
     RUNTIME DESTINATION ./
     LIBRARY DESTINATION ./
 )

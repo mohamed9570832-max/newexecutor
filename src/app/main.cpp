@@ -1,14 +1,14 @@
-// RobRush.exe — modern desktop GUI (host process).
+// ExoGen.exe — modern desktop GUI (host process).
 //
 // One dark, docked-style window with six tabs:
-//   Injector — attach to Roblox and manual-map RobRush.dll
+//   Injector — attach to Roblox and manual-map ExoGen.dll
 //   Editor   — write Luau, execute it inside the injected core over IPC
 //   Scripts  — browse the workspace scripts folder
 //   Console  — unified log: host output + mirrored core output
 //   Offsets  — live calibration report from the running build
 //   Settings — config.ini editor (hotkey, timeouts, folders...)
 //
-// The DLL inside Roblox connects back over \\.\pipe\RobRushIPC (see
+// The DLL inside Roblox connects back over \\.\pipe\ExoGenIPC (see
 // src/ipc/). While the EXE runs it is the pipe server; the DLL mirrors its
 // console, reports offsets and executes scripts sent from this UI.
 
@@ -63,8 +63,8 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
                                                              WPARAM wParam,
                                                              LPARAM lParam);
 
-#ifndef ROBRUSH_VERSION
-#define ROBRUSH_VERSION "1.0.0"
+#ifndef EXOGEN_VERSION
+#define EXOGEN_VERSION "1.0.0"
 #endif
 
 namespace fs = std::filesystem;
@@ -205,7 +205,7 @@ fs::path ExeDir() {
     return fs::path(buf).parent_path();
 }
 
-fs::path DllPath() { return ExeDir() / L"RobRush.dll"; }
+fs::path DllPath() { return ExeDir() / L"ExoGen.dll"; }
 
 fs::path WorkspaceDir() {
     wchar_t* appdata = nullptr;
@@ -213,10 +213,10 @@ fs::path WorkspaceDir() {
     _wdupenv_s(&appdata, &len, L"APPDATA");
     fs::path root;
     if (appdata) {
-        root = fs::path(appdata) / L"RobRush";
+        root = fs::path(appdata) / L"ExoGen";
         free(appdata);
     } else {
-        root = fs::temp_directory_path() / "RobRush";
+        root = fs::temp_directory_path() / "ExoGen";
     }
     std::error_code ec;
     fs::create_directories(root / "workspace", ec);
@@ -233,14 +233,14 @@ fs::path ScriptsDir() {
 
 // The injected core runs from a manual-mapped image that the Windows loader
 // does not know about, so it cannot locate the bundled profiles next to
-// RobRush.exe. Seed them into the per-user profile dir (which the core does
+// ExoGen.exe. Seed them into the per-user profile dir (which the core does
 // search) without overwriting any user-dropped dump of the same name.
 void SeedBundledOffsetProfiles() {
     wchar_t* appdata = nullptr;
     size_t len = 0;
     _wdupenv_s(&appdata, &len, L"APPDATA");
-    fs::path user_dir = appdata ? fs::path(appdata) / L"RobRush" / L"offsets_profiles"
-                                : fs::temp_directory_path() / "RobRush" / "offsets_profiles";
+    fs::path user_dir = appdata ? fs::path(appdata) / L"ExoGen" / L"offsets_profiles"
+                                : fs::temp_directory_path() / "ExoGen" / "offsets_profiles";
     if (appdata) free(appdata);
 
     std::error_code ec;
@@ -291,7 +291,7 @@ void HandleIpc(const std::string& msg) {
     IPC::SplitCommand(msg, cmd, rest);
 
     if (cmd == IPC::Msg::kHello) {
-        Console::Info("Core attached (RobRush.dll v" + rest + ")");
+        Console::Info("Core attached (ExoGen.dll v" + rest + ")");
         IPC::SendToDll(IPC::Msg::kReqOffsets);  // populate the Offsets tab
     } else if (cmd == IPC::Msg::kLog) {
         // LOG\t<LEVEL>\t<line>
@@ -631,7 +631,7 @@ void RenderInjectorTab(float pid_poll_dt) {
     ImGui::TextDisabled("DLL");
     bool dll_ok = fs::exists(DllPath());
     ImGui::TextColored(dll_ok ? ImVec4(0.20f, 0.72f, 0.45f, 1.0f) : ImVec4(0.87f, 0.32f, 0.28f, 1.0f),
-                       dll_ok ? "RobRush.dll found" : "RobRush.dll missing");
+                       dll_ok ? "ExoGen.dll found" : "ExoGen.dll missing");
     ImGui::TextDisabled("%s", DllPath().string().c_str());
     ImGui::EndGroup();
 
@@ -664,7 +664,7 @@ void RenderInjectorTab(float pid_poll_dt) {
 
     // Action row
     ImGui::BeginDisabled(!cached_pid || !fs::exists(DllPath()) || g_injecting.load());
-    if (PrimaryButton("Inject RobRush.dll", ImVec2(200, 34))) {
+    if (PrimaryButton("Inject ExoGen.dll", ImVec2(200, 34))) {
         StartInject(cached_pid);
     }
     ImGui::EndDisabled();
@@ -848,7 +848,7 @@ void RenderConsoleTab() {
 void RenderOffsetsTab() {
     // ---- Offset profiles on disk (works with or without injection) ----
     // Shows every bundled + user dump and marks the one that matches the
-    // running build. New dumps dropped into %APPDATA%\RobRush\offsets_profiles
+    // running build. New dumps dropped into %APPDATA%\ExoGen\offsets_profiles
     // are picked up by "Rescan" without restarting anything.
     OffsetProfiles::LoadProfiles();  // idempotent
     auto profiles = OffsetProfiles::ListProfiles();
@@ -858,7 +858,7 @@ void RenderOffsetsTab() {
         ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
                            "No offset profiles found on disk");
         ImGui::TextWrapped("Drop an rbxoffsets dump (version-*.txt) into "
-                           "%%APPDATA%%\\RobRush\\offsets_profiles and press "
+                           "%%APPDATA%%\\ExoGen\\offsets_profiles and press "
                            "Rescan — no rebuild needed.");
     } else {
         float rows = static_cast<float>(std::min<size_t>(profiles.size(), 6));
@@ -910,7 +910,7 @@ void RenderOffsetsTab() {
     bool connected = IPC::IsConnected();
     if (!connected) {
         ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
-                           "Core not attached — inject RobRush.dll first");
+                           "Core not attached — inject ExoGen.dll first");
         ImGui::TextWrapped("The offsets report is produced by the core after it "
                            "pattern-scans the running Roblox build. It shows "
                            "every entry as FOUND (RVA) or UNKNOWN (needs a new "
@@ -984,7 +984,7 @@ void RenderSettingsTab() {
     ImGui::Spacing();
     if (PrimaryButton("Save settings", ImVec2(150, 30))) {
         Config::Save();
-        Console::Info("Settings saved to %APPDATA%\\RobRush\\config.ini");
+        Console::Info("Settings saved to %APPDATA%\\ExoGen\\config.ini");
         Console::Info("Hotkey/folder changes apply on the next injection");
     }
     ImGui::SameLine();
@@ -995,7 +995,7 @@ void RenderSettingsTab() {
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextDisabled("RobRush v" ROBRUSH_VERSION " — Roblox Luau executor "
+    ImGui::TextDisabled("ExoGen v" EXOGEN_VERSION " — Roblox Luau executor "
                         "(educational project; use responsibly)");
 }
 
@@ -1059,8 +1059,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         wchar_t* appdata = nullptr;
         size_t len = 0;
         _wdupenv_s(&appdata, &len, L"APPDATA");
-        fs::path log_dir = appdata ? fs::path(appdata) / L"RobRush"
-                                   : fs::temp_directory_path() / "RobRush";
+        fs::path log_dir = appdata ? fs::path(appdata) / L"ExoGen"
+                                   : fs::temp_directory_path() / "ExoGen";
         if (appdata) free(appdata);
         std::error_code ec;
         fs::create_directories(log_dir, ec);
@@ -1076,15 +1076,15 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     IPC::SetHandler(HandleIpc);
     IPC::StartServer();
-    Console::Info("RobRush host ready (pipe " +
-                  std::string("\\\\.\\pipe\\RobRushIPC") + ")");
+    Console::Info("ExoGen host ready (pipe " +
+                  std::string("\\\\.\\pipe\\ExoGenIPC") + ")");
 
     // Window/taskbar icon from the embedded resource (id 1).
     HICON hAppIcon = reinterpret_cast<HICON>(LoadImageW(
         hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE));
     WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L,
                       hInstance, hAppIcon, nullptr, nullptr,
-                      nullptr, L"RobRushHost", hAppIcon};
+                      nullptr, L"ExoGenHost", hAppIcon};
     RegisterClassExW(&wc);
 
     int win_w = 980, win_h = 620;
@@ -1093,12 +1093,12 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int x = work.left + ((work.right - work.left) - win_w) / 2;
     int y = work.top + ((work.bottom - work.top) - win_h) / 2;
 
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"RobRush",
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"ExoGen",
                              WS_OVERLAPPEDWINDOW, x, y, win_w, win_h, nullptr,
                              nullptr, wc.hInstance, nullptr);
     if (!g_hwnd) {
         MessageBoxW(nullptr, L"Failed to create the main window.",
-                    L"RobRush", MB_OK | MB_ICONERROR);
+                    L"ExoGen", MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -1110,8 +1110,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         MessageBoxW(nullptr,
                     L"Direct3D 11 initialization failed.\n"
                     L"Update your graphics driver, or check the log at\n"
-                    L"%APPDATA%\\RobRush\\log.txt for details.",
-                    L"RobRush", MB_OK | MB_ICONERROR);
+                    L"%APPDATA%\\ExoGen\\log.txt for details.",
+                    L"ExoGen", MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -1151,10 +1151,10 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     // Lua editor: language definition + starter script.
     g_text_editor.SetLanguageDefinition(TextEditor::LanguageDefinition::Lua());
     g_text_editor.SetText(
-        "-- RobRush — Luau script editor\n"
+        "-- ExoGen — Luau script editor\n"
         "-- Execute: button or Ctrl+Enter   Save: button or Ctrl+S\n"
-        "-- Scripts live in %APPDATA%\\RobRush\\workspace\\scripts\n\n"
-        "print(\"hello from RobRush!\")\n");
+        "-- Scripts live in %APPDATA%\\ExoGen\\workspace\\scripts\n\n"
+        "print(\"hello from ExoGen!\")\n");
 
     auto last_frame = std::chrono::steady_clock::now();
 
@@ -1208,13 +1208,13 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             float title_h = ImGui::GetTextLineHeight();
             if (g_font_title) ImGui::PushFont(g_font_title);
             title_h = ImGui::GetTextLineHeight();
-            ImGui::TextUnformatted("RobRush");
+            ImGui::TextUnformatted("ExoGen");
             if (g_font_title) ImGui::PopFont();
             float header_h = title_h + 12.0f;
 
             ImGui::SameLine();
             ImGui::SetCursorPosY(header_pos.y + (title_h - ImGui::GetTextLineHeight()) * 0.6f);
-            ImGui::TextDisabled("v" ROBRUSH_VERSION);
+            ImGui::TextDisabled("v" EXOGEN_VERSION);
 
             // Right-aligned status pill, vertically centered on the title.
             bool conn = IPC::IsConnected();

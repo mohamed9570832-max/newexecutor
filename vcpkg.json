@@ -1,5 +1,5 @@
 {
-  "name": "robrush",
+  "name": "exogen",
   "version-string": "1.0.0",
   "description": "Roblox Luau executor framework",
   "dependencies": [

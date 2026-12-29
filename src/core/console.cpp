@@ -29,7 +29,7 @@ void Allocate() {
         GetConsoleMode(hOut, &mode);
         SetConsoleMode(hOut, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
-    SetConsoleTitleW(L"RobRush Core");
+    SetConsoleTitleW(L"ExoGen Core");
 }
 
 static void AppendLine(const std::string& tag, const std::string& line) {

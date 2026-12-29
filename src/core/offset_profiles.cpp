@@ -107,7 +107,7 @@ bool ParseFile(const fs::path& path, Profile& out) {
 std::vector<std::pair<fs::path, bool>> SearchDirs() {
     std::vector<std::pair<fs::path, bool>> dirs;
 
-    // Resolve OUR module (RobRush.dll when injected, RobRush.exe when hosted):
+    // Resolve OUR module (ExoGen.dll when injected, ExoGen.exe when hosted):
     // GetModuleFileName(nullptr) would return the HOST executable's path
     // (RobloxPlayerBeta.exe) inside the injected process — wrong.
     HMODULE hSelf = nullptr;
@@ -127,7 +127,7 @@ std::vector<std::pair<fs::path, bool>> SearchDirs() {
     size_t len = 0;
     _wdupenv_s(&appdata, &len, L"APPDATA");
     if (appdata) {
-        dirs.emplace_back(fs::path(appdata) / "RobRush" / "offsets_profiles", false);
+        dirs.emplace_back(fs::path(appdata) / "ExoGen" / "offsets_profiles", false);
         free(appdata);
     }
     return dirs;

@@ -1,7 +1,7 @@
-# RobRush offsets system
+# ExoGen offsets system
 
 Roblox ships a new client build every 1–4 days and internal structure layouts
-shift between builds. RobRush therefore has **zero hardcoded offsets**. This
+shift between builds. ExoGen therefore has **zero hardcoded offsets**. This
 document explains how the offsets system works, what it guarantees, and —
 when a pattern breaks on a new build — the exact recipe to recalibrate it.
 
@@ -13,7 +13,7 @@ guessed, invented, or copied from stale offset dumps.
 ## How it works
 
 ```
-RobRush::Init
+ExoGen::Init
   └─ Offsets::Scan()                    (src/core/offsets.cpp)
        ├─ read module bounds of RobloxPlayerBeta.exe (ASLR-safe)
        ├─ read the build version from the module's version resource
@@ -25,7 +25,7 @@ RobRush::Init
        │    candidate-pattern vector
        ├─ validate every address lands INSIDE the module image
        ├─ FillFromCache()               (manual overrides, below)
-       ├─ SaveCache()                   (%APPDATA%\RobRush\offsets\<version>.ini)
+       ├─ SaveCache()                   (%APPDATA%\ExoGen\offsets\<version>.ini)
        └─ publish the report over IPC → the EXE "Offsets" tab
 ```
 
@@ -62,7 +62,7 @@ Pattern syntax: space-separated hex bytes, `?` = wildcard nibble/byte, e.g.
 
 ## Dump profiles — automatic offsets for a specific build
 
-RobRush also supports **version-matched offset dumps** (rbxoffsets format):
+ExoGen also supports **version-matched offset dumps** (rbxoffsets format):
 
 ```
 # Roblox Version  : version-dad5a61e875c45b3
@@ -74,7 +74,7 @@ DataModel::PlaceId = 0x1a8
 
 The version can come from the `# Roblox Version  : ...` header **or** from the
 file name itself — any file named `version-<hash>.txt` works even without a
-header, which is the convention RobRush bundles.
+header, which is the convention ExoGen bundles.
 
 How the system uses them **by itself**:
 
@@ -84,7 +84,7 @@ How the system uses them **by itself**:
    - `version-52ce6b53b208434f` — bundled subset
      (`FakeDataModel::Pointer = 0x940d350`)
 2. You can drop ANY new rbxoffsets dump into
-   `%APPDATA%\RobRush\offsets_profiles\` — no rebuild, no rename needed.
+   `%APPDATA%\ExoGen\offsets_profiles\` — no rebuild, no rename needed.
    When the same version exists in both places, the **user copy wins**.
 3. At injection the core reads the running client's install folder
    (`...\Roblox\Versions\version-<hash>\RobloxPlayerBeta.exe` — the folder
@@ -168,7 +168,7 @@ If you already know the correct value and don't want to rebuild, drop an
 override into the per-build cache file:
 
 ```
-%APPDATA%\RobRush\offsets\<version>.ini
+%APPDATA%\ExoGen\offsets\<version>.ini
 ```
 
 `<version>` is the build id shown in the Offsets tab and the console
@@ -195,7 +195,7 @@ DataModel offset=0x148 0
 ## Why not just ship offsets?
 
 Static offset lists rot within days, are build-specific, and are the single
-most common source of "executor crashes on update" reports. RobRush's design
+most common source of "executor crashes on update" reports. ExoGen's design
 goal is different:
 
 1. **Scan at runtime** — works on any build the patterns cover.

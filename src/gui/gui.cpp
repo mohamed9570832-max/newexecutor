@@ -257,11 +257,11 @@ static void RenderSettingsTab() {
     ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 1.0f),
         "Workspace: %s", FS::Workspace().string().c_str());
     ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.60f, 1.0f),
-        "Config: %APPDATA%\\RobRush\\config.ini");
+        "Config: %APPDATA%\\ExoGen\\config.ini");
 }
 
 static void RenderAboutTab() {
-    ImGui::Text("RobRush — Roblox Luau Executor");
+    ImGui::Text("ExoGen — Roblox Luau Executor");
     ImGui::Text("Version 1.0.0");
     ImGui::Separator();
 
@@ -279,7 +279,7 @@ static void RenderAboutTab() {
 
     ImGui::Separator();
     ImGui::TextWrapped(
-        "RobRush is an executor framework: manual-map injector, D3D11 ImGui "
+        "ExoGen is an executor framework: manual-map injector, D3D11 ImGui "
         "overlay, full UNC API surface. See README for calibration."
     );
 }
@@ -288,7 +288,7 @@ void Render() {
     ImGui::SetNextWindowSize(ImVec2(1100, 720), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(40, 40), ImGuiCond_FirstUseEver);
 
-    if (!ImGui::Begin("RobRush", nullptr, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin("ExoGen", nullptr, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }

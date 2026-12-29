@@ -1,6 +1,6 @@
-// IPC client — lives in RobRush.dll inside Roblox.
+// IPC client — lives in ExoGen.dll inside Roblox.
 //
-// Connects to the host pipe published by RobRush.exe, mirrors console output
+// Connects to the host pipe published by ExoGen.exe, mirrors console output
 // to the host, executes scripts sent by the EXE editor, and serves offsets
 // reports for the diagnostics UI. The EXE does not have to be running; the
 // client simply retries in the background until it appears.

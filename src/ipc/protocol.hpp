@@ -1,6 +1,6 @@
-// IPC protocol shared by RobRush.exe (host) and RobRush.dll (client).
+// IPC protocol shared by ExoGen.exe (host) and ExoGen.dll (client).
 //
-// Transport : named pipe  \\.\pipe\RobRushIPC  (byte mode, duplex)
+// Transport : named pipe  \\.\pipe\ExoGenIPC  (byte mode, duplex)
 // Framing   : [uint32 little-endian length][payload bytes]
 // Payload   : "COMMAND\tfield\tfield..."  (UTF-8, may contain newlines)
 //
@@ -33,7 +33,7 @@
 
 namespace IPC {
 
-inline constexpr wchar_t kPipeName[] = L"\\\\.\\pipe\\RobRushIPC";
+inline constexpr wchar_t kPipeName[] = L"\\\\.\\pipe\\ExoGenIPC";
 
 // Largest frame we will ever accept; anything above this is treated as a
 // corrupted stream and dropped. 8 MB allows sizeable script sources.

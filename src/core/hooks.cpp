@@ -146,7 +146,7 @@ bool InstallPresentHook() {
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"RobRushDummy";
+    wc.lpszClassName = L"ExoGenDummy";
     RegisterClassExW(&wc);
 
     HWND dummy = CreateWindowW(wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW,

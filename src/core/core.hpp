@@ -1,3 +1,3 @@
 #pragma once
 
-namespace RobRush { void Init(); }
+namespace ExoGen { void Init(); }

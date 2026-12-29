@@ -67,8 +67,8 @@ int unc_delfile(lua_State* L) { return ClosureUtils::DelFile(L); }
 int unc_listfiles(lua_State* L) { return ClosureUtils::ListFiles(L); }
 int unc_makefolder(lua_State* L) { return ClosureUtils::MakeFolder(L); }
 int unc_delfolder(lua_State* L) { return ClosureUtils::DelFolder(L); }
-int unc_identifyexecutor(lua_State* L) { return ClosureUtils::PushString(L, "RobRush"); }
-int unc_getexecutorname(lua_State* L) { return ClosureUtils::PushString(L, "RobRush"); }
+int unc_identifyexecutor(lua_State* L) { return ClosureUtils::PushString(L, "ExoGen"); }
+int unc_getexecutorname(lua_State* L) { return ClosureUtils::PushString(L, "ExoGen"); }
 int unc_gethui(lua_State* L) { return ClosureUtils::GetHui(L); }
 int unc_cloneref(lua_State* L) { return ClosureUtils::CloneRef(L); }
 int unc_http_request(lua_State* L) { return ClosureUtils::HttpRequest(L); }
