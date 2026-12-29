@@ -61,16 +61,16 @@ void ApplyTheme() {
 
     const ImVec4 text(0.90f, 0.91f, 0.94f, 1.0f);
     const ImVec4 dim(0.52f, 0.55f, 0.62f, 1.0f);
-    const ImVec4 accent(0.545f, 0.486f, 1.0f, 1.0f);        // #8B7CFF
-    const ImVec4 accentHi(0.62f, 0.56f, 1.0f, 1.0f);
-    const ImVec4 accentLo(0.44f, 0.38f, 0.92f, 1.0f);
+    const ImVec4 accent(0.20f, 0.47f, 0.94f, 1.0f);         // #3378F0 electric blue
+    const ImVec4 accentHi(0.28f, 0.56f, 1.0f, 1.0f);
+    const ImVec4 accentLo(0.14f, 0.36f, 0.82f, 1.0f);
     const ImVec4 glass(1.0f, 1.0f, 1.0f, 0.05f);
     const ImVec4 glassHi(1.0f, 1.0f, 1.0f, 0.09f);
     const ImVec4 glassHi2(1.0f, 1.0f, 1.0f, 0.13f);
     const ImVec4 line(1.0f, 1.0f, 1.0f, 0.10f);
 
     ImVec4* c = style.Colors;
-    c[ImGuiCol_WindowBg]          = ImVec4(0.047f, 0.053f, 0.070f, 0.97f);
+    c[ImGuiCol_WindowBg]          = ImVec4(0.016f, 0.024f, 0.043f, 0.97f);  // near-black navy
     c[ImGuiCol_ChildBg]           = glass;
     c[ImGuiCol_PopupBg]           = ImVec4(0.07f, 0.08f, 0.10f, 0.98f);
     c[ImGuiCol_Border]            = line;
