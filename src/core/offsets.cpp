@@ -170,6 +170,15 @@ void FillFromCache() {
 }  // namespace
 
 std::string BuildVersion() {
+    // Prefer the install-folder version hash (e.g. "version-dad5a61e875c45b3").
+    // It is what the dump profiles are keyed by and it changes on every push,
+    // which also makes the per-build offsets cache more precise than the
+    // numeric ProductVersion (which sometimes stays constant across pushes).
+    {
+        std::string hash = OffsetProfiles::RunningVersionHash();
+        if (!hash.empty()) return hash;
+    }
+
     HMODULE hMod = GetModuleHandleW(L"RobloxPlayerBeta.exe");
     if (!hMod) return "unknown";
     wchar_t path[MAX_PATH] = {0};

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(RobRush VERSION 1.1.0 LANGUAGES CXX)
+project(RobRush VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -126,6 +126,7 @@ set(ROBRUSH_EXE_SOURCES
     src/injector/syscall.asm
     src/ipc/server.cpp
     src/core/console.cpp
+    src/core/offset_profiles.cpp
     src/utils/config.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
 )

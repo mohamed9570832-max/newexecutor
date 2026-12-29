@@ -52,7 +52,7 @@ Guarantees:
 | `src/unc/lua_api.cpp` | One candidate-pattern vector per Luau C API function (`lua_pushstring`, `lua_pcall`, `lua_loadbuffer`, …) |
 | `src/core/offsets.cpp` | Central registry: validation, build-version detection, per-build cache, manual overrides, IPC report |
 | `src/core/offset_profiles.cpp` | **Dump profiles**: parses rbxoffsets-format dumps, matches them to the running build, feeds DataModel via `FakeDataModel::Pointer` |
-| `assets/offsets/version-*.txt` | Bundled profiles (shipped with every release) |
+| `assets/offsets/version-*.txt` | Bundled profiles (shipped with every release): `version-dad5a61e875c45b3` (full dump, 1697 offsets) and older builds |
 | `docs/OFFSETS.md` | This document |
 
 Pattern syntax: space-separated hex bytes, `?` = wildcard nibble/byte, e.g.
@@ -65,27 +65,42 @@ Pattern syntax: space-separated hex bytes, `?` = wildcard nibble/byte, e.g.
 RobRush also supports **version-matched offset dumps** (rbxoffsets format):
 
 ```
-# Roblox Version  : version-52ce6b53b208434f
+# Roblox Version  : version-dad5a61e875c45b3
 Instance::Parent = 0x60
-FakeDataModel::Pointer = 0x940d350
+FakeDataModel::Pointer = 0x940f410
 DataModel::PlaceId = 0x1a8
-... (1831 entries)
+... (1697 entries)
 ```
+
+The version can come from the `# Roblox Version  : ...` header **or** from the
+file name itself — any file named `version-<hash>.txt` works even without a
+header, which is the convention RobRush bundles.
 
 How the system uses them **by itself**:
 
-1. Every release bundles known profiles in `assets/offsets/`.
+1. Every release bundles known profiles in `assets/offsets/`:
+   - `version-dad5a61e875c45b3` — full dump, **1697** offsets
+     (`FakeDataModel::Pointer = 0x940f410`)
+   - `version-52ce6b53b208434f` — bundled subset
+     (`FakeDataModel::Pointer = 0x940d350`)
 2. You can drop ANY new rbxoffsets dump into
    `%APPDATA%\RobRush\offsets_profiles\` — no rebuild, no rename needed.
+   When the same version exists in both places, the **user copy wins**.
 3. At injection the core reads the running client's install folder
    (`...\Roblox\Versions\version-<hash>\RobloxPlayerBeta.exe` — the folder
-   name is the version id) and loads the matching profile.
+   name is the version id) and loads the matching profile. The build id
+   shown everywhere (console, Offsets tab, cache file name) IS that hash —
+   e.g. `version-dad5a61e875c45b3`.
 4. The profile appears in the Offsets tab (`Profile` + `FakeDataModel::Pointer`
    entries) and, most importantly, provides a **pattern-free path to the
    DataModel**: `FakeDataModel::Pointer` (an RVA into the module) → read →
    `+FakeDataModel::RealDataModel` → the live DataModel. When a Roblox push
    breaks the ScriptContext/DataModel patterns, this keeps the reflection
    features working on that exact build.
+5. The EXE **Offsets tab** lists every profile found on disk (bundled + user,
+   with entry counts and source), marks the one matching the running build
+   with `ACTIVE`, and has a **Rescan** button that picks up newly dropped
+   dumps without restarting anything.
 
 Priority: pattern-scan results are still preferred; a profile fills the gaps
 for the values the patterns could not find.
@@ -156,9 +171,10 @@ override into the per-build cache file:
 %APPDATA%\RobRush\offsets\<version>.ini
 ```
 
-`<version>` is the Roblox client ProductVersion shown in the Offsets tab and
-the console (`Offsets: Roblox build ...`). File format (same INI the scanner
-writes — just edit it):
+`<version>` is the build id shown in the Offsets tab and the console
+(`Offsets: Roblox build ...`) — the install-folder version hash
+(`version-<hash>`) when available, otherwise the client ProductVersion. File
+format (same INI the scanner writes — just edit it):
 
 ```ini
 # name=value is_rva          (1 = RVA relative to module base, 0 = field offset)

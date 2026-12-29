@@ -1,6 +1,6 @@
 # RobRush — Roblox Luau Executor
 
-![Version](https://img.shields.io/badge/version-1.1.0-blue)
+![Version](https://img.shields.io/badge/version-1.2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 ![Build](https://img.shields.io/github/actions/workflow/status/YOU/RobRush/build.yml)
 
@@ -31,7 +31,9 @@
     create / open folder).
   - **Console tab** — unified colorized log of host + injected core output.
   - **Offsets tab** — live calibration report from the running Roblox build:
-    every entry shown as `FOUND (RVA)` or `UNKNOWN` — nothing is faked.
+    every entry shown as `FOUND (RVA)` or `UNKNOWN` — nothing is faked. Also
+    lists every offset profile on disk (bundled + user dumps), marks the one
+    matching the running build, and rescans new dumps without a restart.
   - **Settings tab** — writes the same `config.ini` the core reads.
 - **RobRush.dll** — the in-process core: D3D11 `Present` hook + ImGui overlay
   (editor / scripts / console / offsets / settings / about), `luau_load`
@@ -164,6 +166,16 @@ build version, and accepts manual overrides. Every entry that could not be
 calibrated is reported as **UNKNOWN** — in the console, in the EXE's Offsets
 tab, and by the function stubs themselves. See **docs/OFFSETS.md** for the
 full guide and the recipe for calibrating a new build.
+
+**Bundled dump profiles** (`assets/offsets/version-*.txt`) cover exact client
+builds; the core picks the one matching the running install folder
+automatically, and user dumps in `%APPDATA%\RobRush\offsets_profiles\` win
+over the bundled ones:
+
+| Profile | Offsets | Key values |
+| --- | --- | --- |
+| `version-dad5a61e875c45b3` | 1697 (full dump) | `FakeDataModel::Pointer = 0x940f410`, `RealDataModel = 0x1f8` |
+| `version-52ce6b53b208434f` | bundled subset | `FakeDataModel::Pointer = 0x940d350`, `RealDataModel = 0x1f8` |
 
 ---
 
