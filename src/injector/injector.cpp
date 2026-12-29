@@ -241,8 +241,9 @@ uintptr_t ResolveRemoteExport(HANDLE hProcess, uintptr_t mod_base,
 
         auto dot = std::string(forwarder).find('.');
         if (dot == std::string::npos) return 0;
-        std::string forward_module = forwarder.substr(0, dot);
-        std::string forward_name = forwarder.substr(dot + 1);
+        std::string fwd_str(forwarder);
+        std::string forward_module = fwd_str.substr(0, dot);
+        std::string forward_name = fwd_str.substr(dot + 1);
 
         uintptr_t forward_base = ResolveRemoteModule(hProcess, forward_module.c_str());
         if (!forward_base) return 0;
@@ -273,7 +274,7 @@ bool RegisterImageInTarget(HANDLE hProcess, uintptr_t remote_base,
                            const std::wstring& dll_name) {
     // Read the PEB pointer via ProcessBasicInformation.
     PROCESS_BASIC_INFORMATION pbi{};
-    DWORD pbi_len = sizeof(pbi);
+    SIZE_T pbi_len = sizeof(pbi);
     // ProcessBasicInformation = 0.
     if (!Syscall::NtQueryInformationProcess(
             hProcess, 0, &pbi, sizeof(pbi), &pbi_len) ||
@@ -404,7 +405,8 @@ bool RegisterImageInTarget(HANDLE hProcess, uintptr_t remote_base,
         }
     }
     // BaseDllName.Buffer points into the entry itself; write the name bytes.
-    if (!write(base_name.Buffer, name_buf, name_len * sizeof(wchar_t))) {
+    if (!write(reinterpret_cast<uintptr_t>(base_name.Buffer), name_buf,
+               name_len * sizeof(wchar_t))) {
         spdlog::warn("PEB/LDR: could not write module name");
         return false;
     }
@@ -686,9 +688,9 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                 if (!raw) break;
                 auto* desc = reinterpret_cast<IMAGE_DELAYLOAD_DESCRIPTOR*>(
                     bytes.data() + raw);
-                if (!desc->Name) break;
+                if (!desc->DllNameRVA) break;
 
-                auto name_raw = RvaToRaw(info, desc->Name);
+                auto name_raw = RvaToRaw(info, desc->DllNameRVA);
                 if (!name_raw) break;
                 const char* dll_name =
                     reinterpret_cast<const char*>(bytes.data() + name_raw);
@@ -702,8 +704,8 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
                 // Delay imports have a separate name table (ILT) and address
                 // table (IAT). Read the hint/name or ordinal from the ILT and
                 // write the resolved target address into the IAT.
-                uint32_t lookup_rva = desc->ImportNameTable;
-                uint32_t iat_rva = desc->ImportAddressTable;
+                uint32_t lookup_rva = desc->ImportNameTableRVA;
+                uint32_t iat_rva = desc->ImportAddressTableRVA;
 
                 uint32_t lookup_entry = 0;
                 uint32_t iat_entry = 0;
@@ -828,7 +830,8 @@ bool ManualMap(HANDLE hProcess, const std::filesystem::path& dll_path) {
 
                                 for (size_t i = 0; i < cb_rvas.size(); ++i) {
                                     uint64_t cb64 =
-                                        remote_base + cb_rvas[i];
+                                        reinterpret_cast<uint64_t>(remote_base) +
+                                        cb_rvas[i];
 
                                     uint8_t stub[64];
                                     size_t len = 0;
