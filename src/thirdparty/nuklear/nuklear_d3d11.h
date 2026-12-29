@@ -52,11 +52,12 @@ NK_API void nk_d3d11_shutdown(void);
 #include <d3d11.h>
 
 /* The upstream Nuklear D3D11 backend was written for the C demo and calls
-   COM methods through the ID3D11DeviceContext_*/ID3D11Device_* macros that
-   <d3d11.h> emits under COBJMACROS in C mode. In C++ those macros are not
-   emitted (COM methods are called as members), so when they are absent
-   define them here, forwarding to the corresponding COM method. Each is
-   guarded with #ifndef so it never conflicts if a header already defines it. */
+   COM methods through the ID3D11DeviceContext_ and ID3D11Device_ macros
+   that <d3d11.h> emits under COBJMACROS in C mode. In C++ those macros
+   are not emitted (COM methods are called as members), so when they are
+   absent define them here, forwarding to the corresponding COM method.
+   Each is guarded with #ifndef so it never conflicts if a header already
+   defines it. */
 #ifndef ID3D11DeviceContext_IASetInputLayout
 #define ID3D11DeviceContext_IASetInputLayout(c, ...) (c)->IASetInputLayout(__VA_ARGS__)
 #endif
@@ -137,6 +138,36 @@ NK_API void nk_d3d11_shutdown(void);
 #endif
 #ifndef ID3D11Device_CreateTexture
 #define ID3D11Device_CreateTexture(d, ...) (d)->CreateTexture(__VA_ARGS__)
+#endif
+#ifndef ID3D11Device_CreateTexture2D
+#define ID3D11Device_CreateTexture2D(d, ...) (d)->CreateTexture2D(__VA_ARGS__)
+#endif
+#ifndef ID3D11BlendState_Release
+#define ID3D11BlendState_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11Buffer_Release
+#define ID3D11Buffer_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11InputLayout_Release
+#define ID3D11InputLayout_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11PixelShader_Release
+#define ID3D11PixelShader_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11RasterizerState_Release
+#define ID3D11RasterizerState_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11SamplerState_Release
+#define ID3D11SamplerState_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11ShaderResourceView_Release
+#define ID3D11ShaderResourceView_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11Texture2D_Release
+#define ID3D11Texture2D_Release(o, ...) (o)->Release(__VA_ARGS__)
+#endif
+#ifndef ID3D11VertexShader_Release
+#define ID3D11VertexShader_Release(o, ...) (o)->Release(__VA_ARGS__)
 #endif
 
 #include <stdlib.h>
