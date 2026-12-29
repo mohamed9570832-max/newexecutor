@@ -28,6 +28,7 @@ namespace fs = std::filesystem;
 struct Profile {
     std::string version;                 // "version-52ce6b53b208434f"
     std::string source;                  // file it came from
+    bool bundled = false;                // shipped next to the binary vs user dir
     std::vector<Entry> entries;
 };
 
@@ -94,11 +95,18 @@ bool ParseFile(const fs::path& path, Profile& out) {
         }
         out.entries.push_back(std::move(e));
     }
+
+    // Headerless dumps still work when the FILE is named like the build
+    // (e.g. "version-dad5a61e875c45b3.txt" — the convention we bundle).
+    if (out.version.empty()) {
+        auto stem = path.stem().string();
+        if (stem.rfind("version-", 0) == 0) out.version = stem;
+    }
     return !out.version.empty() && !out.entries.empty();
 }
 
-std::vector<fs::path> SearchDirs() {
-    std::vector<fs::path> dirs;
+std::vector<std::pair<fs::path, bool>> SearchDirs() {
+    std::vector<std::pair<fs::path, bool>> dirs;
 
     // Resolve OUR module (RobRush.dll when injected, RobRush.exe when hosted):
     // GetModuleFileName(nullptr) would return the HOST executable's path
@@ -112,15 +120,15 @@ std::vector<fs::path> SearchDirs() {
     fs::path self_dir = fs::path(self).parent_path();
 
     // 1. Bundled profiles, shipped next to our binary.
-    dirs.push_back(self_dir / "assets" / "offsets");
-    dirs.push_back(self_dir / "offsets");
+    dirs.emplace_back(self_dir / "assets" / "offsets", true);
+    dirs.emplace_back(self_dir / "offsets", true);
 
     // 2. User profiles (drop any rbxoffsets dump here).
     wchar_t* appdata = nullptr;
     size_t len = 0;
     _wdupenv_s(&appdata, &len, L"APPDATA");
     if (appdata) {
-        dirs.push_back(fs::path(appdata) / "RobRush" / "offsets_profiles");
+        dirs.emplace_back(fs::path(appdata) / "RobRush" / "offsets_profiles", false);
         free(appdata);
     }
     return dirs;
@@ -134,8 +142,9 @@ size_t LoadProfiles() {
 
     g_profiles.clear();
     g_active = -1;
+    const std::string running = RunningVersionHash();
 
-    for (const auto& dir : SearchDirs()) {
+    for (const auto& [dir, bundled] : SearchDirs()) {
         std::error_code ec;
         if (!fs::exists(dir, ec)) continue;
         for (auto& entry : fs::directory_iterator(dir, ec)) {
@@ -145,14 +154,24 @@ size_t LoadProfiles() {
 
             Profile p;
             if (!ParseFile(entry.path(), p)) continue;
+            p.bundled = bundled;
 
-            std::string ver = p.version;
-            g_profiles.push_back(std::move(p));
-
-            // Prefer the profile matching the RUNNING build.
-            if (g_active == -1 && ver == RunningVersionHash()) {
-                g_active = static_cast<int>(g_profiles.size()) - 1;
+            // Same version from a LATER search dir overrides the earlier
+            // one (user profiles win over bundled copies).
+            size_t idx;
+            auto it = std::find_if(g_profiles.begin(), g_profiles.end(),
+                                   [&](const Profile& q) { return q.version == p.version; });
+            if (it == g_profiles.end()) {
+                g_profiles.push_back(std::move(p));
+                idx = g_profiles.size() - 1;
+            } else {
+                *it = std::move(p);
+                idx = size_t(it - g_profiles.begin());
             }
+
+            // Later dirs win for the running build too.
+            if (running == g_profiles[idx].version)
+                g_active = static_cast<int>(idx);
         }
     }
 
@@ -163,7 +182,7 @@ size_t LoadProfiles() {
                       " offsets)");
     } else if (!g_profiles.empty()) {
         Console::Warn("Offset profiles present but none matches this build (" +
-                      RunningVersionHash() + ")");
+                      running + ")");
     }
     return g_profiles.size();
 }
@@ -220,6 +239,22 @@ const std::vector<Entry>& ActiveEntries() {
     static const std::vector<Entry> empty;
     std::lock_guard<std::mutex> lock(g_mu);
     return g_active >= 0 ? g_profiles[g_active].entries : empty;
+}
+
+std::vector<Info> ListProfiles() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    std::vector<Info> out;
+    out.reserve(g_profiles.size());
+    for (size_t i = 0; i < g_profiles.size(); ++i) {
+        Info info;
+        info.version = g_profiles[i].version;
+        info.source = g_profiles[i].source;
+        info.bundled = g_profiles[i].bundled;
+        info.entries = g_profiles[i].entries.size();
+        info.active = (static_cast<int>(i) == g_active);
+        out.push_back(std::move(info));
+    }
+    return out;
 }
 
 void Invalidate() {

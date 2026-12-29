@@ -38,6 +38,7 @@
 #include <spdlog/sinks/base_sink.h>
 
 #include "core/console.hpp"
+#include "core/offset_profiles.hpp"
 #include "injector/injector.hpp"
 #include "injector/process.hpp"
 #include "ipc/protocol.hpp"
@@ -812,6 +813,67 @@ void RenderConsoleTab() {
 }
 
 void RenderOffsetsTab() {
+    // ---- Offset profiles on disk (works with or without injection) ----
+    // Shows every bundled + user dump and marks the one that matches the
+    // running build. New dumps dropped into %APPDATA%\RobRush\offsets_profiles
+    // are picked up by "Rescan" without restarting anything.
+    OffsetProfiles::LoadProfiles();  // idempotent
+    auto profiles = OffsetProfiles::ListProfiles();
+    std::string running = OffsetProfiles::RunningVersionHash();
+
+    if (profiles.empty()) {
+        ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
+                           "No offset profiles found on disk");
+        ImGui::TextWrapped("Drop an rbxoffsets dump (version-*.txt) into "
+                           "%%APPDATA%%\\RobRush\\offsets_profiles and press "
+                           "Rescan — no rebuild needed.");
+    } else {
+        float rows = static_cast<float>(std::min<size_t>(profiles.size(), 6));
+        ImGui::BeginChild("profiles",
+                          ImVec2(0, rows * ImGui::GetTextLineHeightWithSpacing() + 16.0f),
+                          true);
+        for (const auto& p : profiles) {
+            if (p.active) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.20f, 0.47f, 0.94f, 1.0f));
+                ImGui::TextUnformatted("\xE2\x97\x8F");  // U+25CF — in our glyph range
+                ImGui::PopStyleColor();
+            } else {
+                ImGui::TextDisabled("\xE2\x97\x8B");  // U+25CB — in our glyph range
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(p.version.c_str());
+            ImGui::SameLine(0, 14);
+            ImGui::TextDisabled("%zu offsets", p.entries);
+            ImGui::SameLine(0, 14);
+            if (p.bundled) ImGui::TextDisabled("bundled");
+            else {
+                ImGui::TextColored(ImVec4(0.20f, 0.72f, 0.45f, 1.0f), "user");
+            }
+            if (p.active) {
+                ImGui::SameLine(0, 14);
+                ImGui::TextColored(ImVec4(0.20f, 0.47f, 0.94f, 1.0f), "ACTIVE");
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", p.source.c_str());
+            }
+        }
+        ImGui::EndChild();
+        if (ImGui::Button("Rescan")) {
+            OffsetProfiles::Invalidate();
+            OffsetProfiles::LoadProfiles();
+        }
+        ImGui::SameLine();
+        if (!running.empty())
+            ImGui::TextDisabled("running build: %s", running.c_str());
+        else
+            ImGui::TextDisabled("running build: unknown (inject first)");
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    // ---- Live calibration report from the injected core ----
     bool connected = IPC::IsConnected();
     if (!connected) {
         ImGui::TextColored(ImVec4(0.90f, 0.62f, 0.16f, 1.0f),
