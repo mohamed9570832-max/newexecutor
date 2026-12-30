@@ -1,3 +1,7 @@
+// AlphaBlend() lives in gdi32.dll. Add the import library at the very top
+// so the linker always resolves it regardless of link-line ordering.
+#pragma comment(lib, "gdi32.lib")
+
 // Nuklear core + GDI backend implementation for the ExoGen desktop GUI (EXE).
 //
 // Nuklear is a single-header immediate-mode GUI library. The core

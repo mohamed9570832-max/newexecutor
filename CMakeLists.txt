@@ -158,6 +158,8 @@ target_compile_definitions(ExoGen PRIVATE
     NOMINMAX
     UNICODE
     _UNICODE
+    WINVER=0x0600
+    _WIN32_WINNT=0x0600
     EXOGEN_VERSION="${PROJECT_VERSION}"
     # Nuklear feature gates (see ExoGenCore above).
     NK_INCLUDE_FIXED_TYPES
@@ -171,11 +173,11 @@ target_compile_definitions(ExoGen PRIVATE
 
 target_link_libraries(ExoGen PRIVATE
     spdlog::spdlog
-    dwmapi.lib
-    user32.lib
-    psapi.lib
-    shell32.lib
-    gdi32.lib
+    gdi32
+    dwmapi
+    user32
+    psapi
+    shell32
 )
 
 # Require admin.
